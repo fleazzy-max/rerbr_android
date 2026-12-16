@@ -191,6 +191,23 @@ Phone test: a controller paired over Bluetooth steers and drives; then the same 
 
 Phone test: a full stage at a steady frame rate, with the perf log shared.
 
+## What has not been verified
+
+The port has not run on a phone or on an emulator. This machine has no `/dev/kvm` and no virtualisation flag, so the
+only way to run Android here is the emulator on a software CPU, which segfaulted on this container before it finished
+booting (`qemu-system-x86_64 … -accel off` exited 139 twice). Everything below the phone line is therefore compiled
+and unit-tested, not observed:
+
+| Claim | How it is known | Not known |
+| --- | --- | --- |
+| The APK builds and installs | CI builds it, `aapt2` reads the manifest, `readelf` reads the library | whether it starts |
+| The app draws | compiled, `clippy -D warnings`, the clear pass is three wgpu calls | whether the screen is red, black or nothing |
+| Touch controls | 10 host tests on the geometry and the state machine | whether winit delivers `Touch` events as expected on a real screen |
+| Quality levels | 8 host tests on the choice, the file and the scaling | whether a half-size surface is stretched correctly by the S22's compositor |
+| Crash logs | the file paths, the signal handler and the line format are compiled and unit-tested | whether a real segfault reaches the handler before the process dies |
+
+The first phone run is what turns the right-hand column into either a fix or a `verified` line in the log below.
+
 ## Logs: what the phone can hand back
 
 Two files, the same lines, written by `crates/rbr-android/src/logging.rs`:
