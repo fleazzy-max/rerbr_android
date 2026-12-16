@@ -11,16 +11,33 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use winit::application::ApplicationHandler;
-use winit::event::WindowEvent;
+use winit::event::{TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::platform::android::EventLoopBuilderExtAndroid;
 use winit::window::{Window, WindowId};
 
-use crate::{crash, logging, paths, perf};
+use crate::{crash, logging, paths, perf, touch};
 
-/// The colour the screen clears to until the launcher draws (a dark red, so that a black screen is never mistaken
-/// for a frame).
+/// The colour the screen clears to when nothing is touched (a dark red, so that a black screen is never mistaken for
+/// a frame).
 const CLEAR: wgpu::Color = wgpu::Color { r: 0.12, g: 0.02, b: 0.03, a: 1.0 };
+
+/// What the controls make the screen show, until the launcher and the game draw: the steering strip brightens to the
+/// right, the throttle turns the screen green, the brake blue, the handbrake white.
+///
+/// It is how a touch is seen without a renderer, and it is the one place the controls are used until milestone 5.
+fn clear_colour(controls: touch::Controls) -> wgpu::Color {
+    let steering = f64::from((controls.steering + 1.0) / 2.0);
+    let throttle = f64::from(controls.throttle);
+    let brake = f64::from(controls.brake);
+    let handbrake = if controls.handbrake { 0.4 } else { 0.0 };
+    wgpu::Color {
+        r: CLEAR.r + 0.35 * steering + handbrake,
+        g: CLEAR.g + 0.75 * throttle + handbrake,
+        b: CLEAR.b + 0.75 * brake + handbrake,
+        a: CLEAR.a,
+    }
+}
 
 /// The Android entry point: `android-activity`'s native-activity glue calls it from `ANativeActivity_onCreate`.
 // `AndroidApp` is the glue's own type, passed by value as its macro expects.
@@ -64,6 +81,8 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
 struct Shell {
     window: Option<Arc<Window>>,
     gpu: Option<Gpu>,
+    controls: touch::TouchControls,
+    shown: touch::Controls,
 }
 
 /// The surface and the device that draws to it.
@@ -100,6 +119,7 @@ impl ApplicationHandler for Shell {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => self.resize(size),
+            WindowEvent::Touch(touch) => self.touch(touch),
             WindowEvent::RedrawRequested => self.draw(),
             _ => {}
         }
@@ -145,6 +165,7 @@ impl Shell {
         };
         surface.configure(&device, &config);
         logging::info(&format!("surface {}x{} {format:?}", config.width, config.height));
+        self.controls = touch::TouchControls::new(size.width as f32, size.height as f32);
         self.window = Some(window);
         self.gpu = Some(Gpu { surface, device, queue, config, frames: perf::FrameTimes::default(), last_frame: None });
         self.redraw();
@@ -157,11 +178,30 @@ impl Shell {
         if size.width == 0 || size.height == 0 {
             return;
         }
+        self.controls.resize(size.width as f32, size.height as f32);
         gpu.config.width = size.width;
         gpu.config.height = size.height;
         gpu.surface.configure(&gpu.device, &gpu.config);
         logging::info(&format!("surface {}x{}", size.width, size.height));
         self.redraw();
+    }
+
+    /// A finger down, moving or up: what the car is asked for, and a line when that changes.
+    fn touch(&mut self, event: winit::event::Touch) {
+        let (x, y) = (event.location.x as f32, event.location.y as f32);
+        match event.phase {
+            TouchPhase::Started => self.controls.start(event.id, x, y),
+            TouchPhase::Moved => self.controls.moved(event.id, x, y),
+            TouchPhase::Ended | TouchPhase::Cancelled => self.controls.end(event.id),
+        }
+        let controls = self.controls.controls();
+        if controls != self.shown {
+            self.shown = controls;
+            logging::info(&format!(
+                "touch: steering {:.2}, throttle {:.2}, brake {:.2}, handbrake {}",
+                controls.steering, controls.throttle, controls.brake, controls.handbrake
+            ));
+        }
     }
 
     fn redraw(&self) {
@@ -170,7 +210,7 @@ impl Shell {
         }
     }
 
-    /// Clears the screen to [`CLEAR`].
+    /// Clears the screen to the colour the controls ask for ([`clear_colour`]).
     fn draw(&mut self) {
         let (Some(window), Some(gpu)) = (&self.window, &mut self.gpu) else { return };
         let now = Instant::now();
@@ -194,7 +234,10 @@ impl Shell {
                     view: &view,
                     depth_slice: None,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(CLEAR), store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear_colour(self.shown)),
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
                 ..Default::default()
             });
