@@ -112,7 +112,17 @@ jobs:
 
       - name: Assemble the debug APK
         working-directory: android
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: |
+          set -euo pipefail
+          # A rate-limited artifact server fails the whole build; a fresh attempt re-resolves what it missed.
+          for attempt in 1 2 3; do
+            if gradle assembleDebug --no-daemon --stacktrace; then
+              exit 0
+            fi
+            echo "gradle attempt $attempt failed, retrying in 30s" >&2
+            sleep 30
+          done
+          exit 1
 
       - name: Check the APK
         run: |

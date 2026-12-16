@@ -10,6 +10,9 @@ pluginManagement {
 dependencyResolutionManagement {
     repositories {
         google()
+        // Maven Central answers 429 to shared CI addresses; this is Google's mirror of the same artifacts, and
+        // Gradle falls through to the next repository when an artifact is missing from one.
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
         mavenCentral()
     }
 }
