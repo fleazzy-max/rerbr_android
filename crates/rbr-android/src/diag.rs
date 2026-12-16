@@ -50,7 +50,11 @@ fn number(buffer: &mut [u8], at: usize, mut value: u64) -> usize {
     }
     let mut written = 0;
     while written < len {
-        written += text(buffer, at + written, &digits[len - 1 - written..len - written]);
+        let step = text(buffer, at + written, &digits[len - 1 - written..len - written]);
+        if step == 0 {
+            break;
+        }
+        written += step;
     }
     written
 }
@@ -70,7 +74,11 @@ fn hex(buffer: &mut [u8], at: usize, value: u64) -> usize {
     }
     let mut written = 0;
     while written < len {
-        written += text(buffer, at + written, &digits[len - 1 - written..len - written]);
+        let step = text(buffer, at + written, &digits[len - 1 - written..len - written]);
+        if step == 0 {
+            break;
+        }
+        written += step;
     }
     written
 }

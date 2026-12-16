@@ -8,6 +8,7 @@
 //! milestone 5 (`PORTING.md`).
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
@@ -15,7 +16,7 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::platform::android::EventLoopBuilderExtAndroid;
 use winit::window::{Window, WindowId};
 
-use crate::{crash, logging, paths};
+use crate::{crash, logging, paths, perf};
 
 /// The colour the screen clears to until the launcher draws (a dark red, so that a black screen is never mistaken
 /// for a frame).
@@ -71,6 +72,8 @@ struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
+    frames: perf::FrameTimes,
+    last_frame: Option<Instant>,
 }
 
 impl ApplicationHandler for Shell {
@@ -143,7 +146,7 @@ impl Shell {
         surface.configure(&device, &config);
         logging::info(&format!("surface {}x{} {format:?}", config.width, config.height));
         self.window = Some(window);
-        self.gpu = Some(Gpu { surface, device, queue, config });
+        self.gpu = Some(Gpu { surface, device, queue, config, frames: perf::FrameTimes::default(), last_frame: None });
         self.redraw();
         Ok(())
     }
@@ -170,6 +173,11 @@ impl Shell {
     /// Clears the screen to [`CLEAR`].
     fn draw(&mut self) {
         let (Some(window), Some(gpu)) = (&self.window, &mut self.gpu) else { return };
+        let now = Instant::now();
+        if let Some(last) = gpu.last_frame {
+            gpu.frames.record(now, now.saturating_duration_since(last));
+        }
+        gpu.last_frame = Some(now);
         let frame = match gpu.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(texture) | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
             other => {
@@ -193,6 +201,9 @@ impl Shell {
         }
         gpu.queue.submit(Some(encoder.finish()));
         gpu.queue.present(frame);
+        if let Some(line) = gpu.frames.summary(now) {
+            logging::info(&line);
+        }
         window.request_redraw();
     }
 }
