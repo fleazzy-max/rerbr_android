@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # r27c, the NDK the port was first built with (locally and here).
+  # r27c: the NDK the port was first built with, locally and here.
   NDK_VERSION: r27c
   CARGO_NDK_VERSION: 4.1.2
   GRADLE_VERSION: 8.11.1
@@ -49,8 +49,17 @@ jobs:
       - name: Android SDK packages
         run: |
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$sdkmanager" --licenses > /dev/null
+          yes | "$sdkmanager" --licenses > /dev/null || true
           "$sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      # Restored before the downloads below, so a warm run skips them.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/android-ndk-${{ env.NDK_VERSION }}
+            ~/gradle-${{ env.GRADLE_VERSION }}
+            ~/.gradle/caches
+          key: android-toolchain-${{ env.NDK_VERSION }}-${{ env.GRADLE_VERSION }}
 
       - name: NDK ${{ env.NDK_VERSION }}
         run: |
@@ -64,12 +73,7 @@ jobs:
           echo "ANDROID_NDK_HOME=$dir" >> "$GITHUB_ENV"
           "$dir/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version | head -n 1
 
-      - uses: actions/cache@v4
-        with:
-          path: ~/android-ndk-${{ env.NDK_VERSION }}
-          key: android-ndk-${{ env.NDK_VERSION }}
-
-      - name: cargo-ndk
+      - name: cargo-ndk ${{ env.CARGO_NDK_VERSION }}
         run: |
           if ! command -v cargo-ndk > /dev/null; then
             cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
@@ -86,18 +90,10 @@ jobs:
           fi
           echo "$HOME/gradle-$GRADLE_VERSION/bin" >> "$GITHUB_PATH"
 
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/gradle-${{ env.GRADLE_VERSION }}
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ env.GRADLE_VERSION }}
-
       - name: Build the arm64 library
         run: cargo ndk -t "$ABI" -P "$API_LEVEL" -o android/app/src/main/jniLibs build -p rbr-android
 
-      # The APK carries the stripped library (113 MB becomes 15 MB); the symbols stay beside it, for reading a
+      # The APK carries the stripped library (118 MB becomes 14 MB); the symbols stay beside it, for reading a
       # backtrace that a crash log holds as addresses.
       - name: Strip the library
         run: |
@@ -111,7 +107,6 @@ jobs:
         run: |
           set -euo pipefail
           so="android/app/src/main/jniLibs/$ABI/librbr_android.so"
-          ls -lh "$so"
           readelf -h "$so" | grep -E "Class|Machine"
           readelf -sW "$so" | grep -E "android_main|ANativeActivity_onCreate"
 
@@ -125,7 +120,7 @@ jobs:
           apk=android/app/build/outputs/apk/debug/app-debug.apk
           ls -lh "$apk"
           unzip -l "$apk" | grep -E "lib/|AndroidManifest.xml"
-          unzip -p "$apk" lib/arm64-v8a/librbr_android.so > /tmp/from-apk.so
+          unzip -p "$apk" "lib/$ABI/librbr_android.so" > /tmp/from-apk.so
           cmp /tmp/from-apk.so "android/app/src/main/jniLibs/$ABI/librbr_android.so"
 
       - uses: actions/upload-artifact@v4
