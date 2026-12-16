@@ -3,8 +3,8 @@
 //! Android has no `main`: the system starts the activity, `android-activity`'s native-activity glue calls
 //! [`android_main`], and winit runs the same event loop the desktop programs use. The screen the app draws is ours
 //! (`app`); what a crash leaves behind is `logging`, `crash` and the line builder in `diag`; where a phone can read
-//! it is `paths`. How fast it draws is `perf`, and what the thumbs
-//! ask for is `touch`.
+//! it is `paths`. How fast it draws is `perf`, what the thumbs
+//! ask for is `touch`, and how much it asks of the phone is `quality`.
 //!
 //! The crate is Android only: off Android it compiles to nothing but the two modules the host tests cover, so the
 //! workspace's desktop builds, tests and clippy runs are untouched.
@@ -15,6 +15,8 @@ mod diag;
 mod paths;
 #[cfg(any(target_os = "android", test))]
 mod perf;
+#[cfg(any(target_os = "android", test))]
+mod quality;
 #[cfg(any(target_os = "android", test))]
 mod touch;
 

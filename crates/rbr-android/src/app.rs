@@ -7,6 +7,7 @@
 //! The frame is a clear until the game's own screens exist: the launcher's pages are milestone 3, the drive is
 //! milestone 5 (`PORTING.md`).
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -16,7 +17,7 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::platform::android::EventLoopBuilderExtAndroid;
 use winit::window::{Window, WindowId};
 
-use crate::{crash, logging, paths, perf, touch};
+use crate::{crash, logging, paths, perf, quality, touch};
 
 /// The colour the screen clears to when nothing is touched (a dark red, so that a black screen is never mistaken for
 /// a frame).
@@ -44,7 +45,8 @@ fn clear_colour(controls: touch::Controls) -> wgpu::Color {
 #[allow(improper_ctypes_definitions)]
 #[no_mangle]
 pub extern "C" fn android_main(app: android_activity::AndroidApp) {
-    let private_logs = app.internal_data_path().unwrap_or_else(std::env::temp_dir).join("logs");
+    let data = app.internal_data_path().unwrap_or_else(std::env::temp_dir);
+    let private_logs = data.join("logs");
     let shared_logs = app.external_data_path().as_deref().and_then(paths::shared_media_dir).map(|dir| dir.join("logs"));
     let files = logging::init(&private_logs, shared_logs.as_deref());
     logging::install_panic_hook();
@@ -69,7 +71,7 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
             return;
         }
     };
-    let mut shell = Shell::default();
+    let mut shell = Shell { settings: Some(data.join("settings.txt")), ..Shell::default() };
     if let Err(e) = event_loop.run_app(&mut shell) {
         logging::error(&format!("event loop: {e}"));
     }
@@ -83,6 +85,8 @@ struct Shell {
     gpu: Option<Gpu>,
     controls: touch::TouchControls,
     shown: touch::Controls,
+    /// `settings.txt` in the app's own folder, when the phone let the app write one there.
+    settings: Option<PathBuf>,
 }
 
 /// The surface and the device that draws to it.
@@ -91,6 +95,7 @@ struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
+    quality: quality::Quality,
     frames: perf::FrameTimes,
     last_frame: Option<Instant>,
 }
@@ -133,14 +138,25 @@ impl Shell {
         let window = Arc::new(event_loop.create_window(attributes).map_err(|e| e.to_string())?);
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
-        let adapter = futures_executor::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            force_fallback_adapter: false,
-            compatible_surface: Some(&surface),
-            apply_limit_buckets: false,
-        }))
-        .map_err(|e| format!("no GPU adapter: {e}"))?;
-        logging::info(&format!("adapter: {:?}", adapter.get_info()));
+        let request = |fallback: bool| {
+            futures_executor::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                force_fallback_adapter: fallback,
+                compatible_surface: Some(&surface),
+                apply_limit_buckets: false,
+            }))
+        };
+        // A phone with no usable Vulkan or GLES driver still has the software adapter, which draws, slowly: better a
+        // slow screen than a closed app.
+        let adapter = match request(false) {
+            Ok(adapter) => adapter,
+            Err(e) => {
+                logging::error(&format!("no high-performance adapter ({e}); trying the fallback adapter"));
+                request(true).map_err(|e| format!("no GPU adapter at all: {e}"))?
+            }
+        };
+        let info = adapter.get_info();
+        logging::info(&format!("adapter: {info:?}"));
         let (device, queue) = futures_executor::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
             .map_err(|e| format!("no GPU device: {e}"))?;
         let capabilities = surface.get_capabilities(&adapter);
@@ -151,23 +167,52 @@ impl Shell {
             .find(wgpu::TextureFormat::is_srgb)
             .or_else(|| capabilities.formats.first().copied())
             .ok_or("the surface has no formats")?;
+        let settings = self.settings.as_ref().and_then(|path| std::fs::read_to_string(path).ok());
+        let from_file = settings.as_deref().and_then(quality::parse_settings);
+        let software = info.device_type == wgpu::DeviceType::Cpu;
+        let chosen = quality::choose(&info.name, software, from_file.map(|quality| quality.name()));
+        let source = if from_file.is_some() {
+            "settings.txt"
+        } else if software {
+            "a software renderer"
+        } else {
+            "the adapter's name"
+        };
+        logging::info(&format!(
+            "quality: {} (render scale {:.2}, {} frames in flight, chosen from {source})",
+            chosen.name(),
+            chosen.render_scale(),
+            chosen.frames_in_flight()
+        ));
         let size = window.inner_size();
+        let (width, height) = quality::scaled_size(size.width, size.height, chosen.render_scale());
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
-            width: size.width.max(1),
-            height: size.height.max(1),
+            width,
+            height,
             present_mode: wgpu::PresentMode::Fifo,
             alpha_mode: capabilities.alpha_modes[0],
             view_formats: vec![],
             color_space: wgpu::SurfaceColorSpace::Auto,
-            desired_maximum_frame_latency: 2,
+            desired_maximum_frame_latency: chosen.frames_in_flight(),
         };
         surface.configure(&device, &config);
-        logging::info(&format!("surface {}x{} {format:?}", config.width, config.height));
+        logging::info(&format!(
+            "surface {}x{} {format:?} of a {}x{} screen",
+            config.width, config.height, size.width, size.height
+        ));
         self.controls = touch::TouchControls::new(size.width as f32, size.height as f32);
         self.window = Some(window);
-        self.gpu = Some(Gpu { surface, device, queue, config, frames: perf::FrameTimes::default(), last_frame: None });
+        self.gpu = Some(Gpu {
+            surface,
+            device,
+            queue,
+            config,
+            quality: chosen,
+            frames: perf::FrameTimes::default(),
+            last_frame: None,
+        });
         self.redraw();
         Ok(())
     }
@@ -179,10 +224,11 @@ impl Shell {
             return;
         }
         self.controls.resize(size.width as f32, size.height as f32);
-        gpu.config.width = size.width;
-        gpu.config.height = size.height;
+        let (width, height) = quality::scaled_size(size.width, size.height, gpu.quality.render_scale());
+        gpu.config.width = width;
+        gpu.config.height = height;
         gpu.surface.configure(&gpu.device, &gpu.config);
-        logging::info(&format!("surface {}x{}", size.width, size.height));
+        logging::info(&format!("surface {width}x{height} of a {}x{} screen", size.width, size.height));
         self.redraw();
     }
 

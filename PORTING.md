@@ -183,6 +183,9 @@ Phone test: a controller paired over Bluetooth steers and drives; then the same 
 
 ### Milestone 7 — performance
 
+- Quality levels and the frame-rate log are in place (`quality.rs`, `perf.rs`); the renderer that has to honour the
+  scale is milestone 5's.
+
 - Release APK, the viewer's `--perf-log` read on the device, render scale, reflection and shadow budgets, thermal
   behaviour over a full stage.
 
@@ -208,6 +211,28 @@ F SIGSEGV (11) at 0x0 pc 0x7f9c1234
 
 `pc` is the faulting instruction on arm64; with the `rerbr-android-debug-symbols` artifact and `llvm-symbolizer` it
 names a function and a line. The handler then re-raises the signal, so the system still writes its own tombstone.
+
+## Settings: `settings.txt`
+
+One file in the app's own folder (`/data/data/dev.rerbr.android/files/settings.txt`), read at every start, one
+`key = value` per line. Today it holds one key:
+
+```text
+quality = low
+```
+
+| Level | Surface drawn at | Frames in flight |
+| --- | --- | --- |
+| `low` | half the screen's pixels in each direction | 1 |
+| `medium` | three quarters | 2 |
+| `high` | the screen's own size | 2 |
+
+Without the file the level comes from the adapter (`quality.rs`): a software renderer or a GPU from before 2016
+(`Mali-400`, `Mali-T`, `Adreno (TM) 3/4/5`, `PowerVR`, `Vivante`) gets `low`, everything else `high`. The chosen
+level, its render scale and where it came from are the first lines of every log, so a phone that draws slowly can be
+diagnosed from the log alone. A smaller surface is stretched by the compositor, which costs the GPU nothing: it is the
+cheapest way to hold a frame rate on an old phone, and at milestone 5 the renderer reads the same scale for its own
+targets.
 
 ## Build pipeline (milestone 1 onward)
 
@@ -238,3 +263,4 @@ the only place the *artifact the phone installs* comes from.
 | 2026-12-16 | Crash and signal logging a phone can share: the log now goes to `Android/media/<package>/logs/crash.log` as well as the private folder (`paths.rs`), and fatal signals write their own line from a handler on an alternate stack (`crash.rs`, `diag.rs`) | host: 8 unit tests pass (`cargo test -p rbr-android`) covering the fault line and the folder derivation; `cargo ndk -t arm64-v8a` builds, `clippy -D warnings` clean for `aarch64-linux-android`; local `gradle assembleDebug` makes a 14.7 MB APK. On the phone: **not yet run** |
 | 2026-12-16 | Frame rate in the log: `perf.rs` counts frames per five-second window and logs `fps 60.0 over 5.0 s, 300 frames, worst 41.2` | host: 4 unit tests (60 fps window, quiet before the window ends, worst frame, window reset) plus the 8 existing ones pass; `cargo ndk` builds and `clippy -D warnings` is clean for `aarch64-linux-android`. On the phone: **not yet run** |
 | 2026-12-16 | Touch controls, ahead of the gamepad: `touch.rs` splits the screen by fractions (steering strip on the left 45%, brake above throttle on the right 55%, handbrake square on the top edge), tracks each finger by id and keeps a finger on the control it started on. The clear colour follows the controls, so a touch is visible before there is a renderer | host: 10 unit tests (both strip ends, dead zone, thumb plus pedal together, pedal separation, handbrake, the gap, unmeasured screen, resize, a drag off the strip) pass, 22 in total; `clippy -D warnings` clean and `cargo ndk` builds for `aarch64-linux-android`. On the phone: **not yet run** |
+| 2026-12-16 | Quality levels for weaker phones: `quality.rs` picks `low`/`medium`/`high` from `settings.txt`, then from the adapter (software renderer, or a GPU from before 2016), then `high`; the surface is configured at that scale and with that many frames in flight. The manifest no longer requires Vulkan or GLES 3, and a failed adapter request retries the fallback adapter instead of closing the app | host: 7 unit tests (name round trip, software renderer, old GPU against a flagship, the file winning over the adapter, the file's key, scaling, never empty) pass, 29 in total; `clippy -D warnings` clean and `cargo ndk` builds for `aarch64-linux-android`; local `gradle assembleDebug` makes the APK and `aapt2` shows `uses-feature-not-required: android.hardware.vulkan.version` and `native-code: 'arm64-v8a'`. On the phone: **not yet run** |

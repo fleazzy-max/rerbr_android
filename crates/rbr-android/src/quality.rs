@@ -1,0 +1,144 @@
+//! How much work the screen is asked to do, and how a weaker phone is recognised before it complains.
+//!
+//! One setting, three levels, chosen in this order: what `settings.txt` says, then what the adapter looks like, then
+//! `High`. The level only scales what the app draws today (the surface's size and how many frames may queue), but it
+//! is the number the renderer will read at milestone 5, so it lives here where it can be tested without a GPU.
+
+/// The levels, from the one a weak phone can hold to the one a flagship holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quality {
+    Low,
+    Medium,
+    High,
+}
+
+impl Quality {
+    /// The name `settings.txt` and the log use.
+    pub fn name(self) -> &'static str {
+        match self {
+            Quality::Low => "low",
+            Quality::Medium => "medium",
+            Quality::High => "high",
+        }
+    }
+
+    /// The level with this name, if it is one.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "low" => Some(Quality::Low),
+            "medium" => Some(Quality::Medium),
+            "high" => Some(Quality::High),
+            _ => None,
+        }
+    }
+
+    /// The share of the screen's pixels the app draws: a smaller surface is stretched by the compositor, which costs
+    /// the GPU nothing and is the cheapest way to keep an old phone at a steady frame rate.
+    pub fn render_scale(self) -> f32 {
+        match self {
+            Quality::Low => 0.5,
+            Quality::Medium => 0.75,
+            Quality::High => 1.0,
+        }
+    }
+
+    /// How many frames may be queued before the app waits: fewer is less lag between thumb and screen.
+    pub fn frames_in_flight(self) -> u32 {
+        match self {
+            Quality::Low => 1,
+            Quality::Medium | Quality::High => 2,
+        }
+    }
+}
+
+/// The level for an adapter: `override_name` from `settings.txt` first, then what the adapter looks like.
+///
+/// `software` is a renderer that runs on the CPU (SwiftShader, llvmpipe), which is what an emulator or a phone with
+/// no usable driver falls back to.
+pub fn choose(adapter_name: &str, software: bool, override_name: Option<&str>) -> Quality {
+    if let Some(chosen) = override_name.and_then(Quality::from_name) {
+        return chosen;
+    }
+    if software {
+        return Quality::Low;
+    }
+    /// GPUs from before 2016 that are still in phones people use.
+    const WEAK: [&str; 7] =
+        ["Mali-400", "Mali-T", "Adreno (TM) 3", "Adreno (TM) 4", "Adreno (TM) 5", "PowerVR", "Vivante"];
+    if WEAK.iter().any(|weak| adapter_name.contains(weak)) {
+        return Quality::Low;
+    }
+    Quality::High
+}
+
+/// The size the surface is drawn at: `width` and `height` scaled, keeping their shape, never zero.
+pub fn scaled_size(width: u32, height: u32, scale: f32) -> (u32, u32) {
+    let scaled = |value: u32| ((value as f32 * scale).round() as u32).max(1);
+    (scaled(width), scaled(height))
+}
+
+/// The level `settings.txt` asks for, from a line `quality = low`; `None` when the file says nothing usable.
+pub fn parse_settings(text: &str) -> Option<Quality> {
+    text.lines()
+        .filter_map(|line| line.split_once('='))
+        .find(|(key, _)| key.trim().eq_ignore_ascii_case("quality"))
+        .and_then(|(_, value)| Quality::from_name(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_round_trip() {
+        for quality in [Quality::Low, Quality::Medium, Quality::High] {
+            assert_eq!(Quality::from_name(quality.name()), Some(quality));
+        }
+        assert_eq!(Quality::from_name(" LOW "), Some(Quality::Low));
+        assert_eq!(Quality::from_name("ultra"), None);
+    }
+
+    #[test]
+    fn a_software_renderer_is_low() {
+        assert_eq!(choose("llvmpipe (LLVM 15.0.7, 256 bits)", true, None), Quality::Low);
+    }
+
+    #[test]
+    fn an_old_gpu_is_low_and_a_flagship_is_high() {
+        assert_eq!(choose("Mali-T760", false, None), Quality::Low);
+        assert_eq!(choose("Adreno (TM) 505", false, None), Quality::Low);
+        assert_eq!(choose("Adreno (TM) 730", false, None), Quality::High);
+        assert_eq!(choose("Mali-G78", false, None), Quality::High);
+    }
+
+    #[test]
+    fn the_file_wins_over_the_adapter() {
+        assert_eq!(choose("Adreno (TM) 730", false, Some("low")), Quality::Low);
+        assert_eq!(choose("Mali-T760", false, Some("high")), Quality::High);
+        assert_eq!(choose("Mali-T760", false, Some("nonsense")), Quality::Low, "the adapter still decides");
+    }
+
+    #[test]
+    fn the_settings_file_is_read_by_key() {
+        assert_eq!(parse_settings("quality = low\n"), Some(Quality::Low));
+        assert_eq!(parse_settings("Quality=Medium"), Some(Quality::Medium));
+        assert_eq!(parse_settings("quality = high\nother = 3"), Some(Quality::High));
+        assert_eq!(parse_settings("other = 3"), None);
+        assert_eq!(parse_settings("quality = ultra"), None);
+        assert_eq!(parse_settings(""), None);
+    }
+
+    #[test]
+    fn a_scaled_surface_keeps_its_shape() {
+        assert_eq!(scaled_size(2000, 1000, 0.5), (1000, 500));
+        assert_eq!(scaled_size(2000, 1000, 0.75), (1500, 750));
+        assert_eq!(scaled_size(2000, 1000, 1.0), (2000, 1000));
+        assert_eq!(scaled_size(2340, 1080, 0.5), (1170, 540));
+    }
+
+    #[test]
+    fn a_scaled_surface_is_never_empty() {
+        assert_eq!(scaled_size(1, 1, 0.5), (1, 1));
+        assert_eq!(scaled_size(0, 0, 0.5), (1, 1));
+    }
+}
