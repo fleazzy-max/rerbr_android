@@ -17,7 +17,7 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::platform::android::EventLoopBuilderExtAndroid;
 use winit::window::{Window, WindowId};
 
-use crate::{crash, logging, paths, perf, quality, touch};
+use crate::{crash, logging, paths, perf, quality, settings, touch};
 
 /// The colour the screen clears to when nothing is touched (a dark red, so that a black screen is never mistaken for
 /// a frame).
@@ -169,6 +169,7 @@ impl Shell {
             .ok_or("the surface has no formats")?;
         let settings = self.settings.as_ref().and_then(|path| std::fs::read_to_string(path).ok());
         let from_file = settings.as_deref().and_then(quality::parse_settings);
+        let crash_test = settings.as_deref().is_some_and(|text| settings::flag(text, "crash_test"));
         let software = info.device_type == wgpu::DeviceType::Cpu;
         let chosen = quality::choose(&info.name, software, from_file.map(|quality| quality.name()));
         let source = if from_file.is_some() {
@@ -202,6 +203,14 @@ impl Shell {
             "surface {}x{} {format:?} of a {}x{} screen",
             config.width, config.height, size.width, size.height
         ));
+        if crash_test {
+            logging::info("crash test: the log gets a SIGSEGV line in two seconds, on purpose (settings.txt)");
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                // SAFETY: the handler in `crash` is installed, and `crash_test = 1` in settings.txt asked for this.
+                unsafe { libc::raise(libc::SIGSEGV) };
+            });
+        }
         self.controls = touch::TouchControls::new(size.width as f32, size.height as f32);
         self.window = Some(window);
         self.gpu = Some(Gpu {

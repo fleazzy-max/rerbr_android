@@ -232,11 +232,17 @@ names a function and a line. The handler then re-raises the signal, so the syste
 ## Settings: `settings.txt`
 
 One file in the app's own folder (`/data/data/dev.rerbr.android/files/settings.txt`), read at every start, one
-`key = value` per line. Today it holds one key:
+`key = value` per line. Today it holds two keys:
 
 ```text
 quality = low
+crash_test = 1
 ```
+
+| Key | Values | What it does |
+| --- | --- | --- |
+| `quality` | `low`, `medium`, `high` | the level above; anything else falls back to the adapter |
+| `crash_test` | `1` | raises `SIGSEGV` two seconds after the first frame, on purpose, so the crash log can be checked on a phone without waiting for a real crash |
 
 | Level | Surface drawn at | Frames in flight |
 | --- | --- | --- |
@@ -282,3 +288,4 @@ the only place the *artifact the phone installs* comes from.
 | 2026-12-16 | Touch controls, ahead of the gamepad: `touch.rs` splits the screen by fractions (steering strip on the left 45%, brake above throttle on the right 55%, handbrake square on the top edge), tracks each finger by id and keeps a finger on the control it started on. The clear colour follows the controls, so a touch is visible before there is a renderer | host: 10 unit tests (both strip ends, dead zone, thumb plus pedal together, pedal separation, handbrake, the gap, unmeasured screen, resize, a drag off the strip) pass, 22 in total; `clippy -D warnings` clean and `cargo ndk` builds for `aarch64-linux-android`. On the phone: **not yet run** |
 | 2026-12-16 | Quality levels for weaker phones: `quality.rs` picks `low`/`medium`/`high` from `settings.txt`, then from the adapter (software renderer, or a GPU from before 2016), then `high`; the surface is configured at that scale and with that many frames in flight. The manifest no longer requires Vulkan or GLES 3, and a failed adapter request retries the fallback adapter instead of closing the app | host: 7 unit tests (name round trip, software renderer, old GPU against a flagship, the file winning over the adapter, the file's key, scaling, never empty) pass, 29 in total; `clippy -D warnings` clean and `cargo ndk` builds for `aarch64-linux-android`; local `gradle assembleDebug` makes the APK and `aapt2` shows `uses-feature-not-required: android.hardware.vulkan.version` and `native-code: 'arm64-v8a'`. On the phone: **not yet run** |
 | 2026-12-16 | Desktop CI: the Windows job had been failing on `crates/rbr-ac-cars/tests/add.rs`, which links with `std::os::unix::fs::symlink` in a test that never built on Windows (pre-existing, not from the port). Gated to `unix` so the other three platforms report the real state of the workspace | locally `cargo check -p rbr-ac-cars --all-targets` still passes on Linux. Windows: **not yet run** |
+| 2026-12-16 | `settings.txt` gets a second key, `crash_test = 1`: the app raises SIGSEGV on purpose two seconds after the first frame, so the signal handler and the shared log can be checked on the phone in one run | host: 2 unit tests for the key/value reader, 32 in total; `clippy -D warnings` clean on host and on `aarch64-linux-android`. On the phone: **not yet run** |

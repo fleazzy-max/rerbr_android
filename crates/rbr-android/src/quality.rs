@@ -79,10 +79,7 @@ pub fn scaled_size(width: u32, height: u32, scale: f32) -> (u32, u32) {
 
 /// The level `settings.txt` asks for, from a line `quality = low`; `None` when the file says nothing usable.
 pub fn parse_settings(text: &str) -> Option<Quality> {
-    text.lines()
-        .filter_map(|line| line.split_once('='))
-        .find(|(key, _)| key.trim().eq_ignore_ascii_case("quality"))
-        .and_then(|(_, value)| Quality::from_name(value))
+    crate::settings::value(text, "quality").and_then(Quality::from_name)
 }
 
 #[cfg(test)]
