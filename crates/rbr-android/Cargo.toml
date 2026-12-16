@@ -14,6 +14,7 @@ crate-type = ["cdylib", "rlib"]
 # Android only: off Android this crate is empty, so the workspace, its tests and clippy build unchanged.
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }
+libc = "0.2"
 winit = { version = "0.30", features = ["android-native-activity"] }
 wgpu = "30"
 futures-executor = "0.3"

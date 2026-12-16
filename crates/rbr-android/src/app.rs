@@ -15,7 +15,7 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::platform::android::EventLoopBuilderExtAndroid;
 use winit::window::{Window, WindowId};
 
-use crate::logging;
+use crate::{crash, logging, paths};
 
 /// The colour the screen clears to until the launcher draws (a dark red, so that a black screen is never mistaken
 /// for a frame).
@@ -26,10 +26,24 @@ const CLEAR: wgpu::Color = wgpu::Color { r: 0.12, g: 0.02, b: 0.03, a: 1.0 };
 #[allow(improper_ctypes_definitions)]
 #[no_mangle]
 pub extern "C" fn android_main(app: android_activity::AndroidApp) {
-    let dir = app.internal_data_path().unwrap_or_else(std::env::temp_dir);
-    logging::init(&dir);
+    let private_logs = app.internal_data_path().unwrap_or_else(std::env::temp_dir).join("logs");
+    let shared_logs = app.external_data_path().as_deref().and_then(paths::shared_media_dir).map(|dir| dir.join("logs"));
+    let files = logging::init(&private_logs, shared_logs.as_deref());
     logging::install_panic_hook();
-    logging::info(&format!("rbr-android {}: files in {}", env!("CARGO_PKG_VERSION"), dir.display()));
+    if let Some(file) = files.shared.as_ref().or(files.private.as_ref()) {
+        crash::install(file);
+    }
+    logging::info(&format!("rbr-android {} starting", env!("CARGO_PKG_VERSION")));
+    match (&files.shared, &files.private) {
+        (Some(shared), Some(private)) => {
+            logging::info(&format!("log: {} (copy: {})", shared.display(), private.display()))
+        }
+        (Some(shared), None) => logging::info(&format!("log: {}", shared.display())),
+        (None, Some(private)) => {
+            logging::info(&format!("log: {} (no folder a file manager can open)", private.display()))
+        }
+        (None, None) => logging::error("no log file: nothing this run writes will outlive it"),
+    }
     let event_loop = match EventLoop::builder().with_android_app(app).build() {
         Ok(event_loop) => event_loop,
         Err(e) => {

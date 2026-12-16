@@ -133,8 +133,9 @@ a ref write). No workflow can run until that is fixed. Two ways to fix it, eithe
 - wgpu instance, surface and clear pass with suspend/resume handled (the surface dies when the app goes to the
   background; the S22 will do that constantly).
 - egui page with build info, the crash log tail and a **Share log** button (Android `ACTION_SEND` over JNI, no
-  storage permission needed), so a log can leave the phone without `adb`.
-- Crash log written on panic, shown at the next start.
+  storage permission needed), so a log can leave the phone without `adb`. Not done: the file is shareable from a
+  file manager now (see Logs above), the button comes with the page.
+- Crash log written on panic and on a fatal signal, appended to by every run. Done (`logging`, `crash`, `diag`).
 
 Phone test: open, background, return, rotate-lock, open again. Expect the same screen each time, no crash, and the
 Share button producing a text share sheet with the log.
@@ -184,6 +185,27 @@ Phone test: a controller paired over Bluetooth steers and drives; then the same 
 
 Phone test: a full stage at a steady frame rate, with the perf log shared.
 
+## Logs: what the phone can hand back
+
+Two files, the same lines, written by `crates/rbr-android/src/logging.rs`:
+
+| File | Reached by |
+| --- | --- |
+| `/sdcard/Android/media/dev.rerbr.android/logs/crash.log` | a file manager, USB, any share sheet: no permission needed, and unlike `Android/data` Android does not hide it |
+| `/data/data/dev.rerbr.android/files/logs/crash.log` | the app only; the copy that still exists when the phone refuses the first |
+
+Every run appends: the version and both log paths, each lifecycle step (`window and surface ready`, `suspended`),
+the adapter, the surface size, skipped frames, and every panic with its backtrace. A fatal signal (SIGSEGV, SIGBUS,
+SIGILL, SIGFPE, SIGABRT) writes one line from the signal handler itself, on its own stack, without allocating
+(`crash.rs`, `diag.rs`):
+
+```text
+F SIGSEGV (11) at 0x0 pc 0x7f9c1234
+```
+
+`pc` is the faulting instruction on arm64; with the `rerbr-android-debug-symbols` artifact and `llvm-symbolizer` it
+names a function and a line. The handler then re-raises the signal, so the system still writes its own tombstone.
+
 ## Build pipeline (milestone 1 onward)
 
 ```text
@@ -210,4 +232,5 @@ the only place the *artifact the phone installs* comes from.
 | 2026-12-16 | Milestone 1: `crates/rbr-android` (native activity, window, wgpu clear, crash log), `android/` Gradle project, `.github/workflows/android.yml` | locally: `cargo ndk` builds `librbr_android.so` (ELF64 AArch64, exports `android_main` and `ANativeActivity_onCreate`), `llvm-strip` takes it from 118 MB to 14 MB, `gradle assembleDebug` makes a 14.6 MB debug APK holding `lib/arm64-v8a/librbr_android.so`, `aapt2` shows `NativeActivity` as the launchable activity, `hasCode=false`, `lib_name=rbr_android`, arm64-v8a, minSdk 26, targetSdk 35; `cargo check --workspace` and `cargo fmt` clean, clippy `-D warnings` clean on host and on `aarch64-linux-android`. On the phone: **not yet run** |
 | 2026-12-16 | CI run 1: the Rust half passed (library built, stripped, checked), Gradle died on `429 Too Many Requests` from Maven Central for `jsr305-3.0.2.pom`. Fixed by putting Google's Maven Central mirror first and retrying the Gradle step up to three times | locally: `gradle assembleDebug` still makes the 14 MB APK with the mirror configured |
 | 2026-12-16 | CI run 2 (`d32458f`): green, all 23 steps. Artifacts `rerbr-android-debug-apk` (14 MB APK) and `rerbr-android-debug-symbols` (25 MB gzipped) | CI: run [49777869097](https://github.com/fleazzy-max/rerbr_android/actions/runs/49777869097). Phone: **not yet run**, waiting on the install test below |
+| 2026-12-16 | Crash and signal logging a phone can share: the log now goes to `Android/media/<package>/logs/crash.log` as well as the private folder (`paths.rs`), and fatal signals write their own line from a handler on an alternate stack (`crash.rs`, `diag.rs`) | host: 8 unit tests pass (`cargo test -p rbr-android`) covering the fault line and the folder derivation; `cargo ndk -t arm64-v8a` builds, `clippy -D warnings` clean for `aarch64-linux-android`; local `gradle assembleDebug` makes a 14.7 MB APK. On the phone: **not yet run** |
 
