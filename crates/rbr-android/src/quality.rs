@@ -129,6 +129,14 @@ mod tests {
     }
 
     #[test]
+    fn a_lower_level_draws_fewer_pixels_and_queues_fewer_frames() {
+        assert!(Quality::Low.render_scale() < Quality::Medium.render_scale());
+        assert!(Quality::Medium.render_scale() < Quality::High.render_scale());
+        assert_eq!(Quality::Low.frames_in_flight(), 1);
+        assert_eq!(Quality::High.frames_in_flight(), 2);
+    }
+
+    #[test]
     fn a_scaled_surface_keeps_its_shape() {
         assert_eq!(scaled_size(2000, 1000, 0.5), (1000, 500));
         assert_eq!(scaled_size(2000, 1000, 0.75), (1500, 750));
