@@ -78,6 +78,12 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
     logging::info("event loop ended");
 }
 
+/// The surface's size: the screen scaled for the quality level, then fitted inside the GPU's largest texture.
+fn fit(size: winit::dpi::PhysicalSize<u32>, quality: quality::Quality, max_dimension: u32) -> (u32, u32) {
+    let (width, height) = quality::scaled_size(size.width, size.height, quality.render_scale());
+    quality::fit_within(width, height, max_dimension)
+}
+
 /// Where `settings.txt` may be, best first: beside the shared log, then the app's own folder.
 fn settings_paths(data: &std::path::Path, shared_logs: Option<&std::path::Path>) -> Vec<PathBuf> {
     shared_logs
@@ -105,6 +111,8 @@ struct Gpu {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     quality: quality::Quality,
+    /// The adapter's largest texture on a side: nothing drawn may exceed it.
+    max_dimension: u32,
     frames: perf::FrameTimes,
     /// Frames handed to the compositor, so the log says when the screen first had something on it.
     presented: u32,
@@ -175,8 +183,26 @@ impl Shell {
         };
         let info = adapter.get_info();
         logging::info(&format!("adapter: {info:?}"));
-        let (device, queue) = futures_executor::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+        // Ask for exactly what this GPU reports. `DeviceDescriptor::default()` asks for wgpu's own idea of a device
+        // (8192-pixel textures), which a phone with 4096 refuses outright: the A04e's PowerVR GE8320 is one.
+        let limits = adapter.limits();
+        logging::info(&format!(
+            "adapter limits: texture {}x{}, array layers {}, buffer {} bytes, storage buffer {} bytes",
+            limits.max_texture_dimension_2d,
+            limits.max_texture_dimension_2d,
+            limits.max_texture_array_layers,
+            limits.max_buffer_size,
+            limits.max_storage_buffer_binding_size
+        ));
+        let descriptor = wgpu::DeviceDescriptor {
+            label: Some("rbr"),
+            required_features: wgpu::Features::empty(),
+            required_limits: limits.clone(),
+            ..Default::default()
+        };
+        let (device, queue) = futures_executor::block_on(adapter.request_device(&descriptor))
             .map_err(|e| format!("no GPU device: {e}"))?;
+        let max_dimension = limits.max_texture_dimension_2d;
         let capabilities = surface.get_capabilities(&adapter);
         let format = capabilities
             .formats
@@ -210,7 +236,7 @@ impl Shell {
             chosen.frames_in_flight()
         ));
         let size = window.inner_size();
-        let (width, height) = quality::scaled_size(size.width, size.height, chosen.render_scale());
+        let (width, height) = fit(size, chosen, max_dimension);
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
@@ -224,7 +250,7 @@ impl Shell {
         };
         surface.configure(&device, &config);
         logging::info(&format!(
-            "surface {}x{} {format:?} of a {}x{} screen",
+            "surface {}x{} {format:?} of a {}x{} screen, at most {max_dimension} on a side",
             config.width, config.height, size.width, size.height
         ));
         if crash_test {
@@ -243,6 +269,7 @@ impl Shell {
             queue,
             config,
             quality: chosen,
+            max_dimension,
             frames: perf::FrameTimes::default(),
             presented: 0,
             last_frame: None,
@@ -258,7 +285,7 @@ impl Shell {
             return;
         }
         self.controls.resize(size.width as f32, size.height as f32);
-        let (width, height) = quality::scaled_size(size.width, size.height, gpu.quality.render_scale());
+        let (width, height) = fit(size, gpu.quality, gpu.max_dimension);
         gpu.config.width = width;
         gpu.config.height = height;
         gpu.surface.configure(&gpu.device, &gpu.config);

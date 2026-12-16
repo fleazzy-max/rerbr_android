@@ -77,6 +77,17 @@ pub fn scaled_size(width: u32, height: u32, scale: f32) -> (u32, u32) {
     (scaled(width), scaled(height))
 }
 
+/// The size fitted inside a GPU's largest texture: a surface or a render target may not be wider or taller than
+/// `max_dimension`, and a phone that reports 4096 must not be handed a 8192-pixel target.
+pub fn fit_within(width: u32, height: u32, max_dimension: u32) -> (u32, u32) {
+    let longest = width.max(height).max(1);
+    if longest <= max_dimension {
+        return (width.max(1), height.max(1));
+    }
+    let scale = max_dimension as f32 / longest as f32;
+    scaled_size(width.max(1), height.max(1), scale)
+}
+
 /// The level `settings.txt` asks for, from a line `quality = low`; `None` when the file says nothing usable.
 pub fn parse_settings(text: &str) -> Option<Quality> {
     crate::settings::value(text, "quality").and_then(Quality::from_name)
@@ -139,6 +150,15 @@ mod tests {
         assert_eq!(scaled_size(2000, 1000, 0.75), (1500, 750));
         assert_eq!(scaled_size(2000, 1000, 1.0), (2000, 1000));
         assert_eq!(scaled_size(2340, 1080, 0.5), (1170, 540));
+    }
+
+    #[test]
+    fn a_size_fits_the_gpus_largest_texture() {
+        assert_eq!(fit_within(2340, 1080, 4096), (2340, 1080), "already inside");
+        assert_eq!(fit_within(8192, 4096, 4096), (4096, 2048), "halved on the long side");
+        assert_eq!(fit_within(4096, 8192, 4096), (2048, 4096), "portrait too");
+        assert_eq!(fit_within(10000, 100, 4096), (4096, 41), "both sides follow");
+        assert_eq!(fit_within(0, 0, 4096), (1, 1), "never empty");
     }
 
     #[test]
