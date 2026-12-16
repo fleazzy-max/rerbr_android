@@ -20,9 +20,10 @@ env:
   NDK_VERSION: r27c
   CARGO_NDK_VERSION: 4.1.2
   GRADLE_VERSION: 8.11.1
-  # The S22's ABI, and the API level winit and wgpu ask for.
-  ABI: arm64-v8a
-  API_LEVEL: "26"
+  # arm64 for the baseline (A04e, S22), 32-bit for the phones that are not; one APK each.
+  ABIS: arm64-v8a armeabi-v7a
+  # Vulkan 1.0 is API 24, the lowest this is written against.
+  API_LEVEL: "24"
 
 jobs:
   apk:
@@ -31,14 +32,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Rust 1.97.1 and the Android target
+      - name: Rust 1.97.1 and the Android targets
         uses: dtolnay/rust-toolchain@1.97.1
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: android-${{ env.ABI }}
+          key: android-arm64-armv7
 
       - name: JDK 17 (Gradle and apksigner)
         uses: actions/setup-java@v4
@@ -90,25 +91,34 @@ jobs:
           fi
           echo "$HOME/gradle-$GRADLE_VERSION/bin" >> "$GITHUB_PATH"
 
-      - name: Build the arm64 library
-        run: cargo ndk -t "$ABI" -P "$API_LEVEL" -o android/app/src/main/jniLibs build -p rbr-android
+      - name: Build the libraries
+        run: |
+          set -euo pipefail
+          cargo ndk -t arm64-v8a -t armeabi-v7a -P "$API_LEVEL" -o android/app/src/main/jniLibs build -p rbr-android
+          ls -lh android/app/src/main/jniLibs/*/librbr_android.so
 
       # The APK carries the stripped library (118 MB becomes 14 MB); the symbols stay beside it, for reading a
       # backtrace that a crash log holds as addresses.
-      - name: Strip the library
+      - name: Strip the libraries
         run: |
           set -euo pipefail
-          so="android/app/src/main/jniLibs/$ABI/librbr_android.so"
-          cp "$so" "librbr_android-$ABI-unstripped.so"
-          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "$so"
-          ls -lh "$so" "librbr_android-$ABI-unstripped.so"
+          strip="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          for abi in $ABIS; do
+            so="android/app/src/main/jniLibs/$abi/librbr_android.so"
+            cp "$so" "librbr_android-$abi-unstripped.so"
+            "$strip" --strip-unneeded "$so"
+            ls -lh "$so" "librbr_android-$abi-unstripped.so"
+          done
 
-      - name: Check the library
+      - name: Check the libraries
         run: |
           set -euo pipefail
-          so="android/app/src/main/jniLibs/$ABI/librbr_android.so"
-          readelf -h "$so" | grep -E "Class|Machine"
-          readelf -sW "$so" | grep -E "android_main|ANativeActivity_onCreate"
+          for abi in $ABIS; do
+            so="android/app/src/main/jniLibs/$abi/librbr_android.so"
+            echo "== $abi"
+            readelf -h "$so" | grep -E "Class|Machine"
+            readelf -sW "$so" | grep -E "android_main|ANativeActivity_onCreate"
+          done
 
       - name: Assemble the debug APK
         working-directory: android
@@ -124,28 +134,34 @@ jobs:
           done
           exit 1
 
-      - name: Check the APK
+      - name: Check the APKs
         run: |
           set -euo pipefail
-          apk=android/app/build/outputs/apk/debug/app-debug.apk
-          ls -lh "$apk"
-          unzip -l "$apk" | grep -E "lib/|AndroidManifest.xml"
-          unzip -p "$apk" "lib/$ABI/librbr_android.so" > /tmp/from-apk.so
-          cmp /tmp/from-apk.so "android/app/src/main/jniLibs/$ABI/librbr_android.so"
+          aapt2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+          ls -lh android/app/build/outputs/apk/debug/
+          for abi in $ABIS; do
+            apk="android/app/build/outputs/apk/debug/app-$abi-debug.apk"
+            echo "== $apk"
+            unzip -l "$apk" | grep -E "lib/|classes.dex"
+            unzip -p "$apk" "lib/$abi/librbr_android.so" > /tmp/from-apk.so
+            cmp /tmp/from-apk.so "android/app/src/main/jniLibs/$abi/librbr_android.so"
+            # The activity is Java now (it ends the process on destroy), so the dex and the launcher entry matter.
+            "$aapt2" dump badging "$apk" | grep -E "package:|launchable-activity|native-code|sdkVersion"
+          done
 
       - uses: actions/upload-artifact@v4
         with:
           name: rerbr-android-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/debug/app-*-debug.apk
           if-no-files-found: error
           retention-days: 30
 
       - name: Compress the symbols
-        run: gzip -9 "librbr_android-$ABI-unstripped.so"
+        run: gzip -9 librbr_android-*-unstripped.so
 
       - uses: actions/upload-artifact@v4
         with:
           name: rerbr-android-debug-symbols
-          path: librbr_android-${{ env.ABI }}-unstripped.so.gz
+          path: librbr_android-*-unstripped.so.gz
           if-no-files-found: error
           retention-days: 7

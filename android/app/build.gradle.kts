@@ -10,14 +10,22 @@ android {
 
     defaultConfig {
         applicationId = "dev.rerbr.android"
-        // The S22 ships Android 12 (API 31); 26 is what winit and wgpu ask for.
-        minSdk = 26
+        // 24 is Vulkan 1.0's own floor, which is the lowest the renderer is written against; the GLES fallback would
+        // go lower but nothing here has been run on a phone that old.
+        minSdk = 24
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0-alpha.10"
-        // One ABI: the S22 is arm64-v8a.
-        ndk {
-            abiFilters += "arm64-v8a"
+    }
+
+    // One APK per ABI, so the phone downloads its own library and not two: the baseline (A04e, S22) is arm64-v8a,
+    // and armeabi-v7a is for the phones that are not.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = false
         }
     }
 
