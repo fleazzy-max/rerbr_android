@@ -146,7 +146,9 @@ jobs:
             unzip -p "$apk" "lib/$abi/librbr_android.so" > /tmp/from-apk.so
             cmp /tmp/from-apk.so "android/app/src/main/jniLibs/$abi/librbr_android.so"
             # The activity is Java now (it ends the process on destroy), so the dex and the launcher entry matter.
-            "$aapt2" dump badging "$apk" | grep -E "package:|launchable-activity|native-code|sdkVersion"
+            "$aapt2" dump badging "$apk" | grep -E "package:|launchable-activity|native-code"
+            # 0x18 is 24: the lowest API this is built for, read from the binary manifest rather than the badging line.
+            "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" | grep -E "minSdkVersion|targetSdkVersion"
           done
 
       - uses: actions/upload-artifact@v4

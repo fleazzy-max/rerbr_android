@@ -200,8 +200,12 @@ and unit-tested, not observed:
 
 | Claim | How it is known | Not known |
 | --- | --- | --- |
-| The APK builds and installs | CI builds it, `aapt2` reads the manifest, `readelf` reads the library | whether it starts |
+| The APK builds and installs | CI builds it for both ABIs, `aapt2` reads the manifest (`launchable-activity` is `RerbrActivity`, one ABI per APK), `readelf` reads the libraries, and each APK's library is compared byte for byte with the built one | whether it starts |
 | The app draws | compiled, `clippy -D warnings`, the clear pass is three wgpu calls | whether the screen is red, black or nothing |
+| The device is created on a 4096-pixel GPU | the descriptor asks for `adapter.limits()`; the fit is unit-tested | whether the A04e's PowerVR then gives a device, and what the surface size is |
+| A relaunch works | `RerbrActivity.onDestroy` ends the process, `android_main` ends it when the loop returns | whether the A04e really starts a new process on the second launch |
+| A startup failure is visible | the dialog is Java, called through JNI; the APK carries `classes.dex` | whether the dialog appears, and whether Close finishes the activity |
+| The GLES fallback | the instance is built per backend and each failure is logged | whether a Vulkan-less phone reaches it |
 | Touch controls | 10 host tests on the geometry and the state machine | whether winit delivers `Touch` events as expected on a real screen |
 | Quality levels | 8 host tests on the choice, the file and the scaling | whether a half-size surface is stretched correctly by the S22's compositor |
 | Crash logs | the file paths, the signal handler and the line format are compiled and unit-tested | whether a real segfault reaches the handler before the process dies |
