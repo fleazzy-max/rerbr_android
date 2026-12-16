@@ -1,0 +1,198 @@
+# Porting ReRBR to Android arm64 (Galaxy S22)
+
+Status of this document: living plan. It records what blocks an Android build today (with the code that blocks it),
+the milestone order, and for each milestone what is **verified** and what still needs a test on the phone.
+
+Target: `aarch64-linux-android`, one APK for a Galaxy S22 (SM-S901B: Exynos 2200, Mali Xclipse 920 / or SM-S906
+Snapdragon 8 Gen 1 with Adreno 730, Android 12+ with Vulkan 1.1). `arm64-v8a` only; no 32-bit ABIs.
+
+Rules for this port (from the requester, kept here so they survive sessions):
+
+- Every build comes from GitHub Actions; the phone only installs artifacts.
+- Crash logs go to a file that can be opened and shared from the phone.
+- Desktop builds (Linux, macOS, Windows) keep working: every Android change is `cfg(target_os = "android")` or an
+  opt-in Cargo feature.
+- Game files are never committed. `original/` stays gitignored, the APK holds no game data.
+- Small commits; this file is updated after each one.
+
+## What ReRBR is made of (the parts that matter here)
+
+Three programs, and the launcher starts the other two **as child processes** (`crates/rbr-launcher/src/main.rs:3`):
+
+```text
+rerbr (launcher, egui + wgpu + winit)
+  └─ viewer (wgpu driving window)          Command::new(&self.paths.viewer)      command.rs:918
+       └─ rbr-standalone (physics)         Command::new(program)                 live/mod.rs:193
+            input  ──stdin──►  physics     (a pipe protocol, one frame at a time)
+            frame  ◄─stdout──  physics
+```
+
+The physics itself (`rbr-physics`, `rbr-gameplay`, `rbr-standalone`) is pure Rust over plain values and already
+portable: no x86 intrinsics anywhere (`grep core::arch` finds none), and the x87 emulation is software rounding of
+`f64` (`crates/rbr-math/src/fpu.rs`), so arm64 needs no special case.
+
+## What blocks an Android build today
+
+Ordered by what stops the build first. Each line names the code, not a guess.
+
+### 1. There is no Android entry point, target or packaging (blocks everything)
+
+- Both programs are `fn main()` binaries (`crates/rbr-launcher/src/main.rs`, `crates/rbr-render/src/bin/viewer/main.rs`).
+  Android needs a `cdylib` exporting `android_main` and `ANativeActivity_onCreate`.
+- No `AndroidManifest.xml`, no `jniLibs`, no Gradle project, no APK signing.
+- `rust-toolchain.toml` has no `aarch64-linux-android` target, and `.github/workflows/` has no NDK, SDK or APK job
+  (`ci.yml`, `release.yml` are desktop-only).
+- winit's Android backends are off: every manifest says `winit = "0.30"` with default features
+  (`crates/rbr-launcher/Cargo.toml:33`, `crates/rbr-render/Cargo.toml:41`, `crates/rbr-input/Cargo.toml:27`);
+  the Android event loop needs `android-native-activity` or `android-game-activity`.
+
+### 2. `rbr-input` links SDL3 unconditionally (blocks any Android build of the game crates)
+
+`sdl3-sys = "0.7"` is a plain dependency (`crates/rbr-input/Cargo.toml:26`) and is used for gamepads, force feedback,
+haptics, HID and wheel LEDs (`sdl.rs`, `devices.rs:645`, `gamepads.rs:6`, `ffb.rs:27`, `wheel_lights.rs:205`). SDL3's
+Android support expects SDL's own `SDLActivity` and its Gradle project; it does not cooperate with the
+`android-activity` crate that winit uses. There is no Android target for `sdl3-sys` here and no reason to build one:
+Android delivers gamepad and touch input through the activity's input events instead.
+
+### 3. `rbr-render` pulls Wayland on Android (build error, not a runtime one)
+
+`crates/rbr-render/Cargo.toml:48` gates `wayland-client`/`wayland-protocols` on
+`cfg(all(unix, not(target_vendor = "apple")))`. Android is `unix` and not Apple, so the Wayland crates are compiled
+for Android, where `wayland-sys` has no backend. `crates/rbr-render/src/bin/viewer/shown.rs:6` has the same gate.
+
+### 4. Child processes cannot exist in an Android app (blocks menu → drive)
+
+The launcher spawns `viewer`; the viewer spawns `rbr-standalone` and talks to it over stdin/stdout. An APK cannot
+`exec` its own binaries: app data is mounted `noexec`, and there is exactly one activity process. The three programs
+must become one process: the launcher, the viewer and the physics loop behind channels instead of pipes. That is the
+largest piece of the port and it is what milestone 5 really needs.
+
+### 5. Paths assume a desktop user account
+
+`home.rs` → `rbr_btb::player::player_folder()` (`crates/rbr-btb/src/player.rs:76`) builds the player folder from
+`APPDATA`, `HOME` or `XDG_DATA_HOME`. On Android none of these is the app's sandbox
+(`/data/user/0/<package>/files`), and the viewer/standalone get their paths from the parent's environment
+(`RBR_DATA`, `RBR_PATCH`, `RBR_RSF`), which only exists because the launcher sets it for a child process.
+
+### 6. Game files live behind Android storage rules
+
+The game data is read in place from a folder (`RBR_DATA`) with thousands of files. On Android 11+ a plain
+`/sdcard/...` path is unreadable without `MANAGE_EXTERNAL_STORAGE` ("All files access"), and a folder picker returns a
+SAF tree URI, not a path. So importing means either the all-files permission plus the launcher's existing folder
+browser, or a copy-into-sandbox import. Decided in milestone 4, not before.
+
+### 7. Audio device: `cpal` needs the NDK's C++ toolchain
+
+`cpal 0.15.3` does have an Android backend (Oboe, in `Cargo.lock`), but `oboe-sys` builds C++ through CMake with the
+NDK toolchain. Buildable, but it is a build-configuration item for the CI image, not a code change.
+
+### 8. Unknowns that are not blockers but must be measured, not assumed
+
+- Physics parity on arm64: the x87 emulation is software and architecture-neutral, but no recorded drive has ever
+  been replayed on arm64. Bit-exactness is a project rule; it is unverified until milestone 5 replays a drive.
+- GPU: the renderer targets wgpu 30 on Vulkan. Mali Xclipse/Adreno 730 support Vulkan 1.1/1.3, but the renderer's
+  passes, formats and limits (`max_texture_dimension_2d`, storage buffers in compute for `texpresso`) have never
+  run on a mobile driver. Debug builds will also be slow; that is milestone 7.
+
+## Milestones
+
+Each milestone lists what changes, how it is verified in CI, and what the phone test is. "Verified" means a CI run
+or an inspected artifact — nothing here claims a device result that has not happened.
+
+### Milestone 1 — GitHub Actions builds a debug APK
+
+- New crate `crates/rbr-android`: `cdylib`, `android_main` through `android-activity` + winit's
+  `android-native-activity`, a `NativeActivity` manifest, `arm64-v8a` only.
+- New workflow `.github/workflows/android.yml`: NDK + SDK, `cargo-ndk` for the `.so`, Gradle (AGP) for the APK,
+  debug-signed, uploaded as an artifact on every push to the port branch.
+- A panic hook that writes `crash.log` into the app's own files folder, and logcat lines for the same events.
+- Desktop untouched: the crate compiles to an empty library off Android, so `cargo build --workspace`,
+  `cargo test --workspace` and clippy stay green.
+
+Verified in CI: workflow green, APK artifact exists, `lib/arm64-v8a/librbr_android.so` inside it, manifest has the
+`NativeActivity` and `android.app.lib_name`.
+
+Phone test: install the artifact, open ReRBR. Expected: a solid colour fills the screen (no window title bar, no
+menus yet). Report the colour you see and whether it appears at once or after a black delay.
+
+### Milestone 2 — app launches and renders a blank screen
+
+- wgpu instance, surface and clear pass with suspend/resume handled (the surface dies when the app goes to the
+  background; the S22 will do that constantly).
+- egui page with build info, the crash log tail and a **Share log** button (Android `ACTION_SEND` over JNI, no
+  storage permission needed), so a log can leave the phone without `adb`.
+- Crash log written on panic, shown at the next start.
+
+Phone test: open, background, return, rotate-lock, open again. Expect the same screen each time, no crash, and the
+Share button producing a text share sheet with the log.
+
+### Milestone 3 — the menu loads
+
+- `rbr-input` compiles on Android without SDL3 (feature `sdl`, default on for desktop; an Android backend that
+  reports no devices until milestone 6).
+- `rbr-render`'s Wayland gate excludes Android.
+- The launcher becomes a library the Android shell can host: one winit event loop, one process, the launcher's pages
+  as the first screen.
+- Player folder = the app's sandbox (`RERBR_HOME` set from `AndroidApp::internal_data_path()`).
+
+Phone test: the launcher's pages draw, tabs switch, text is readable at the S22's density, no panic when the screen
+locks.
+
+### Milestone 4 — import my game files from phone storage
+
+- "All files access" requested from the launcher's Settings page, and the existing folder browser pointed at
+  `/storage/emulated/0`. Fallback if the permission is refused: an import that copies a folder or archive into the
+  sandbox.
+- The sources list, `RBR_DATA`/`RBR_PATCH`/NGP archive resolution without environment variables.
+
+Phone test: point ReRBR at the RBR install folder on the phone and see the stage and car lists fill in.
+
+### Milestone 5 — one stage and car load and drive
+
+- The in-process replacement for the child processes: the physics loop behind channels, the viewer driven by it,
+  the launcher switching screens instead of spawning.
+- NGP `physics.rbz` and a car pack from the phone's storage.
+
+Phone test: pick one stage and one car, drive; compare against the same drive on desktop for the same input, and
+report whether the car behaves the same.
+
+### Milestone 6 — gamepad, then touch controls
+
+- Gamepad: Android input events (activity key/motion events) behind the existing `rbr-input` device abstraction, so
+  the bindings file keeps working.
+- Touch: on-screen steering, throttle, brake and menu buttons, drawn by the viewer.
+
+Phone test: a controller paired over Bluetooth steers and drives; then the same with touch only.
+
+### Milestone 7 — performance
+
+- Release APK, the viewer's `--perf-log` read on the device, render scale, reflection and shadow budgets, thermal
+  behaviour over a full stage.
+
+Phone test: a full stage at a steady frame rate, with the perf log shared.
+
+## Build pipeline (milestone 1 onward)
+
+```text
+push → GitHub Actions (ubuntu-24.04)
+        rustup target add aarch64-linux-android (1.97.1, from rust-toolchain.toml)
+        cargo-ndk -t arm64-v8a -P 26 build -p rbr-android   → librbr_android.so
+        gradle assembleDebug (AGP 8.7.3, compileSdk 35, minSdk 26, arm64-v8a only)
+        upload app-debug.apk as the run's artifact
+```
+
+Pinned, in `.github/workflows/android.yml` and used locally too: Rust 1.97.1, NDK r27c, cargo-ndk 4.1.2, Gradle 8.11.1,
+AGP 8.7.3, JDK 17, build-tools 35.0.0.
+
+Local builds are not part of this port: this machine started with no Rust toolchain, no JDK and no Android SDK. They
+were installed anyway, so that each milestone's code is compiled before it reaches CI: `cargo ndk` and `gradle` both
+run here, and the APK is inspected (`aapt2 dump badging`, `unzip -l`, `readelf`) before it is committed. CI remains
+the only place the *artifact the phone installs* comes from.
+
+## Log
+
+| Date | Change | Verified |
+| --- | --- | --- |
+| 2026-12-16 | `PORTING.md` written: blockers above, milestones, pipeline | code read at `d62b9b7` |
+| 2026-12-16 | Milestone 1: `crates/rbr-android` (native activity, window, wgpu clear, crash log), `android/` Gradle project, `.github/workflows/android.yml` | locally: `cargo ndk` builds `librbr_android.so` (ELF64 AArch64, exports `android_main` and `ANativeActivity_onCreate`), `gradle assembleDebug` makes a 113 MB debug APK with `lib/arm64-v8a/librbr_android.so`, manifest badging shows `NativeActivity` + arm64-v8a; `cargo fmt`, host and Android clippy `-D warnings` clean. On the phone: **not yet run** |
+
