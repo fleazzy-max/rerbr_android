@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app's only activity is the system's NativeActivity: `android-activity` loads `librbr_android.so` and calls
+     `android_main`. There is no Java in the app (`hasCode`), so nothing here can drift from the Rust entry point. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The renderer is wgpu on Vulkan; Vulkan 1.0.3 is the floor it is written against. -->
+    <uses-feature
+        android:name="android.hardware.vulkan.version"
+        android:version="0x400003"
+        android:required="true" />
+
+    <application
+        android:allowBackup="false"
+        android:hasCode="false"
+        android:label="ReRBR"
+        android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+
+        <activity
+            android:name="android.app.NativeActivity"
+            android:configChanges="orientation|keyboard|keyboardHidden|navigation|screenSize|screenLayout|smallestScreenSize|uiMode|density|layoutDirection"
+            android:exported="true"
+            android:label="ReRBR"
+            android:launchMode="singleTask"
+            android:screenOrientation="landscape">
+
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="rbr_android" />
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

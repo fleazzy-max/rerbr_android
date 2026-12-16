@@ -1,0 +1,126 @@
+# The Android APK: `crates/rbr-android` as an arm64 library, packaged by Gradle into a debug APK the phone installs.
+# The desktop packages stay in `release.yml`; nothing here changes them.
+#
+# Every version is pinned: the Rust from `rust-toolchain.toml`, the NDK, `cargo-ndk`, Gradle and the SDK packages.
+name: android
+
+on:
+  push:
+    branches: [android-arm64]
+    paths-ignore: ["**/*.md"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # r27c, the NDK the port was first built with (locally and here).
+  NDK_VERSION: r27c
+  CARGO_NDK_VERSION: 4.1.2
+  GRADLE_VERSION: 8.11.1
+  # The S22's ABI, and the API level winit and wgpu ask for.
+  ABI: arm64-v8a
+  API_LEVEL: "26"
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust 1.97.1 and the Android target
+        uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android-${{ env.ABI }}
+
+      - name: JDK 17 (Gradle and apksigner)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Android SDK packages
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null
+          "$sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: NDK ${{ env.NDK_VERSION }}
+        run: |
+          set -euo pipefail
+          dir="$HOME/android-ndk-$NDK_VERSION"
+          if [ ! -d "$dir" ]; then
+            curl -sSL -o /tmp/ndk.zip "https://dl.google.com/android/repository/android-ndk-$NDK_VERSION-linux.zip"
+            unzip -q /tmp/ndk.zip -d "$HOME"
+            rm /tmp/ndk.zip
+          fi
+          echo "ANDROID_NDK_HOME=$dir" >> "$GITHUB_ENV"
+          "$dir/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version | head -n 1
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/android-ndk-${{ env.NDK_VERSION }}
+          key: android-ndk-${{ env.NDK_VERSION }}
+
+      - name: cargo-ndk
+        run: |
+          if ! command -v cargo-ndk > /dev/null; then
+            cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+          fi
+          cargo ndk --version
+
+      - name: Gradle ${{ env.GRADLE_VERSION }}
+        run: |
+          set -euo pipefail
+          if [ ! -x "$HOME/gradle-$GRADLE_VERSION/bin/gradle" ]; then
+            curl -sSL -o /tmp/gradle.zip "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip"
+            unzip -q /tmp/gradle.zip -d "$HOME"
+            rm /tmp/gradle.zip
+          fi
+          echo "$HOME/gradle-$GRADLE_VERSION/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/gradle-${{ env.GRADLE_VERSION }}
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ env.GRADLE_VERSION }}
+
+      - name: Build the arm64 library
+        run: cargo ndk -t "$ABI" -P "$API_LEVEL" -o android/app/src/main/jniLibs build -p rbr-android
+
+      - name: Check the library
+        run: |
+          set -euo pipefail
+          so="android/app/src/main/jniLibs/$ABI/librbr_android.so"
+          ls -lh "$so"
+          readelf -h "$so" | grep -E "Class|Machine"
+          readelf -sW "$so" | grep -E "android_main|ANativeActivity_onCreate"
+
+      - name: Assemble the debug APK
+        working-directory: android
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Check the APK
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          ls -lh "$apk"
+          unzip -l "$apk" | grep -E "lib/|AndroidManifest.xml"
+          unzip -p "$apk" lib/arm64-v8a/librbr_android.so > /tmp/from-apk.so
+          cmp /tmp/from-apk.so "android/app/src/main/jniLibs/$ABI/librbr_android.so"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rerbr-android-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30

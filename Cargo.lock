@@ -2427,6 +2427,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rbr-android"
+version = "0.1.0-alpha.10"
+dependencies = [
+ "android-activity",
+ "futures-executor",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
 name = "rbr-btb"
 version = "0.1.0"
 dependencies = [

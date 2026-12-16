@@ -10,3 +10,10 @@ original/retail-1.0/*
 .DS_Store
 __pycache__/
 /dev.env
+
+# Android (the APK is built in CI; nothing here is committed)
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/local.properties
+/android/app/src/main/jniLibs/

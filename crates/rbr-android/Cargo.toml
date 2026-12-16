@@ -1,0 +1,19 @@
+[package]
+name = "rbr-android"
+version = "0.1.0-alpha.10"
+edition = "2021"
+description = "The Android app: the native activity, the window and its surface"
+license = "GPL-3.0-or-later"
+
+# The APK's native library: `android-activity`'s glue calls `android_main` in it.
+[lib]
+name = "rbr_android"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+# Android only: off Android this crate is empty, so the workspace, its tests and clippy build unchanged.
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }
+winit = { version = "0.30", features = ["android-native-activity"] }
+wgpu = "30"
+futures-executor = "0.3"
