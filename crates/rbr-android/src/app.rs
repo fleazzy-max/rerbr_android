@@ -92,6 +92,48 @@ fn end_process(reason: &str) -> ! {
     std::process::exit(0)
 }
 
+/// The backends tried in order: Vulkan first (the A04e has it), then OpenGL ES for a phone whose Vulkan driver
+/// refuses the surface or the device.
+const BACKENDS: [(wgpu::Backends, &str); 2] = [(wgpu::Backends::VULKAN, "Vulkan"), (wgpu::Backends::GL, "OpenGL ES")];
+
+/// The GPU, by the first backend that gives one: an instance, a surface on it, and an adapter that can draw to it.
+///
+/// A backend that fails is logged and the next one is tried, because a phone whose Vulkan driver is present but
+/// unusable still has OpenGL ES, and a phone with neither still has the software adapter: a slow screen beats a
+/// closed app.
+fn open_gpu(window: &Arc<Window>) -> Result<(wgpu::Instance, wgpu::Surface<'static>, wgpu::Adapter), String> {
+    let mut failures = Vec::new();
+    for (backends, name) in BACKENDS {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends,
+            ..wgpu::InstanceDescriptor::new_without_display_handle_from_env()
+        });
+        let surface = match instance.create_surface(window.clone()) {
+            Ok(surface) => surface,
+            Err(e) => {
+                failures.push(format!("{name}: no surface: {e}"));
+                continue;
+            }
+        };
+        for fallback in [false, true] {
+            let request = futures_executor::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                force_fallback_adapter: fallback,
+                compatible_surface: Some(&surface),
+                apply_limit_buckets: false,
+            }));
+            match request {
+                Ok(adapter) => {
+                    logging::info(&format!("backend: {name}{}", if fallback { " (software adapter)" } else { "" }));
+                    return Ok((instance, surface, adapter));
+                }
+                Err(e) => failures.push(format!("{name}{}: {e}", if fallback { " (software)" } else { "" })),
+            }
+        }
+    }
+    Err(format!("no GPU adapter on any backend ({})", failures.join("; ")))
+}
+
 /// The surface's size: the screen scaled for the quality level, then fitted inside the GPU's largest texture.
 fn fit(size: winit::dpi::PhysicalSize<u32>, quality: quality::Quality, max_dimension: u32) -> (u32, u32) {
     let (width, height) = quality::scaled_size(size.width, size.height, quality.render_scale());
@@ -126,6 +168,8 @@ struct Shell {
 
 /// The surface and the device that draws to it.
 struct Gpu {
+    /// Kept so the surface's instance outlives the surface.
+    _instance: wgpu::Instance,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -196,25 +240,7 @@ impl Shell {
     fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
         let attributes = Window::default_attributes().with_title("ReRBR");
         let window = Arc::new(event_loop.create_window(attributes).map_err(|e| e.to_string())?);
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
-        let request = |fallback: bool| {
-            futures_executor::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                force_fallback_adapter: fallback,
-                compatible_surface: Some(&surface),
-                apply_limit_buckets: false,
-            }))
-        };
-        // A phone with no usable Vulkan or GLES driver still has the software adapter, which draws, slowly: better a
-        // slow screen than a closed app.
-        let adapter = match request(false) {
-            Ok(adapter) => adapter,
-            Err(e) => {
-                logging::error(&format!("no high-performance adapter ({e}); trying the fallback adapter"));
-                request(true).map_err(|e| format!("no GPU adapter at all: {e}"))?
-            }
-        };
+        let (instance, surface, adapter) = open_gpu(&window)?;
         let info = adapter.get_info();
         logging::info(&format!("adapter: {info:?}"));
         // Ask for exactly what this GPU reports. `DeviceDescriptor::default()` asks for wgpu's own idea of a device
@@ -298,6 +324,7 @@ impl Shell {
         self.controls = touch::TouchControls::new(size.width as f32, size.height as f32);
         self.window = Some(window);
         self.gpu = Some(Gpu {
+            _instance: instance,
             surface,
             device,
             queue,
