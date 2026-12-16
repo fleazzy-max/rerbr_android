@@ -97,6 +97,16 @@ jobs:
       - name: Build the arm64 library
         run: cargo ndk -t "$ABI" -P "$API_LEVEL" -o android/app/src/main/jniLibs build -p rbr-android
 
+      # The APK carries the stripped library (113 MB becomes 15 MB); the symbols stay beside it, for reading a
+      # backtrace that a crash log holds as addresses.
+      - name: Strip the library
+        run: |
+          set -euo pipefail
+          so="android/app/src/main/jniLibs/$ABI/librbr_android.so"
+          cp "$so" "librbr_android-$ABI-unstripped.so"
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "$so"
+          ls -lh "$so" "librbr_android-$ABI-unstripped.so"
+
       - name: Check the library
         run: |
           set -euo pipefail
@@ -124,3 +134,13 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Compress the symbols
+        run: gzip -9 "librbr_android-$ABI-unstripped.so"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rerbr-android-debug-symbols
+          path: librbr_android-${{ env.ABI }}-unstripped.so.gz
+          if-no-files-found: error
+          retention-days: 7

@@ -112,8 +112,21 @@ or an inspected artifact — nothing here claims a device result that has not ha
 Verified in CI: workflow green, APK artifact exists, `lib/arm64-v8a/librbr_android.so` inside it, manifest has the
 `NativeActivity` and `android.app.lib_name`.
 
-Phone test: install the artifact, open ReRBR. Expected: a solid colour fills the screen (no window title bar, no
-menus yet). Report the colour you see and whether it appears at once or after a black delay.
+Phone test: download the `rerbr-android-debug-apk` artifact (about 14 MB) on the S22, allow installing from that
+source, install, open ReRBR. Expected: a dark red screen filling the display, no title bar. Report the colour you see
+and whether it appears at once or after a black delay.
+
+**Blocked on push access.** The commits are on branch `android-arm64` in the local checkout, and the branch cannot be
+pushed to `fleazzy-max/rerbr_android`: the credential this environment holds for GitHub authenticates as
+`fleazzy-max` but has no write permission on the repository (`git push` → `403 Permission to
+fleazzy-max/rerbr_android.git denied to fleazzy-max`; the API answers `403 Resource not accessible by integration` for
+a ref write). No workflow can run until that is fixed. Two ways to fix it, either is enough:
+
+1. Re-authorize the GitHub connection with repository write access (the token needs `repo` and `workflow` scopes, the
+   second because this branch adds `.github/workflows/android.yml`), or
+2. Give a fine-grained personal access token for `fleazzy-max/rerbr_android` with Contents: read and write, and
+   Workflows: read and write.
+
 
 ### Milestone 2 — app launches and renders a blank screen
 
@@ -194,5 +207,5 @@ the only place the *artifact the phone installs* comes from.
 | Date | Change | Verified |
 | --- | --- | --- |
 | 2026-12-16 | `PORTING.md` written: blockers above, milestones, pipeline | code read at `d62b9b7` |
-| 2026-12-16 | Milestone 1: `crates/rbr-android` (native activity, window, wgpu clear, crash log), `android/` Gradle project, `.github/workflows/android.yml` | locally: `cargo ndk` builds `librbr_android.so` (ELF64 AArch64, exports `android_main` and `ANativeActivity_onCreate`), `gradle assembleDebug` makes a 113 MB debug APK with `lib/arm64-v8a/librbr_android.so`, manifest badging shows `NativeActivity` + arm64-v8a; `cargo fmt`, host and Android clippy `-D warnings` clean. On the phone: **not yet run** |
+| 2026-12-16 | Milestone 1: `crates/rbr-android` (native activity, window, wgpu clear, crash log), `android/` Gradle project, `.github/workflows/android.yml` | locally: `cargo ndk` builds `librbr_android.so` (ELF64 AArch64, exports `android_main` and `ANativeActivity_onCreate`), `llvm-strip` takes it from 118 MB to 14 MB, `gradle assembleDebug` makes a 14 MB debug APK holding `lib/arm64-v8a/librbr_android.so`, `aapt2 dump badging` shows `NativeActivity`, arm64-v8a, minSdk 26, targetSdk 35; `cargo fmt`, host and Android clippy `-D warnings` clean. On the phone: **not yet run**. In CI: **not yet run** (no push access, above) |
 
