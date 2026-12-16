@@ -71,11 +71,20 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
             return;
         }
     };
-    let mut shell = Shell { settings: Some(data.join("settings.txt")), ..Shell::default() };
+    let mut shell = Shell { settings: settings_paths(&data, shared_logs.as_deref()), ..Shell::default() };
     if let Err(e) = event_loop.run_app(&mut shell) {
         logging::error(&format!("event loop: {e}"));
     }
     logging::info("event loop ended");
+}
+
+/// Where `settings.txt` may be, best first: beside the shared log, then the app's own folder.
+fn settings_paths(data: &std::path::Path, shared_logs: Option<&std::path::Path>) -> Vec<PathBuf> {
+    shared_logs
+        .map(|logs| logs.parent().unwrap_or(logs).join("settings.txt"))
+        .into_iter()
+        .chain([data.join("settings.txt")])
+        .collect()
 }
 
 /// The window and the surface that draws to it, or neither before the app is resumed.
@@ -85,8 +94,8 @@ struct Shell {
     gpu: Option<Gpu>,
     controls: touch::TouchControls,
     shown: touch::Controls,
-    /// `settings.txt` in the app's own folder, when the phone let the app write one there.
-    settings: Option<PathBuf>,
+    /// The places a `settings.txt` may be, best first: the folder a file manager can reach, then the app's own.
+    settings: Vec<PathBuf>,
 }
 
 /// The surface and the device that draws to it.
@@ -176,9 +185,15 @@ impl Shell {
             .find(wgpu::TextureFormat::is_srgb)
             .or_else(|| capabilities.formats.first().copied())
             .ok_or("the surface has no formats")?;
-        let settings = self.settings.as_ref().and_then(|path| std::fs::read_to_string(path).ok());
+        let settings = self.settings.iter().find_map(|path| std::fs::read_to_string(path).ok());
         let from_file = settings.as_deref().and_then(quality::parse_settings);
         let crash_test = settings.as_deref().is_some_and(|text| settings::flag(text, "crash_test"));
+        if settings.is_none() {
+            // Leave the file where it can be edited on the phone; a folder that refuses it is not a failure.
+            if let Some(path) = self.settings.first() {
+                let _ = std::fs::write(path, settings::TEMPLATE);
+            }
+        }
         let software = info.device_type == wgpu::DeviceType::Cpu;
         let chosen = quality::choose(&info.name, software, from_file.map(|quality| quality.name()));
         let source = if from_file.is_some() {

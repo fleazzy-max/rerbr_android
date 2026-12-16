@@ -231,12 +231,13 @@ names a function and a line. The handler then re-raises the signal, so the syste
 
 ## Settings: `settings.txt`
 
-One file in the app's own folder (`/data/data/dev.rerbr.android/files/settings.txt`), read at every start, one
-`key = value` per line. Today it holds two keys:
+One file, `/sdcard/Android/media/dev.rerbr.android/settings.txt`, written by the first run as a page of comments
+(the app's own folder is read as a fallback, for a phone that refuses the first), read at every start, one
+`key = value` per line. Uncomment a line and restart the app:
 
 ```text
-quality = low
-crash_test = 1
+# quality = low       low, medium or high; without it the level comes from the GPU
+# crash_test = 1      raises SIGSEGV two seconds after the first frame, to check the crash log
 ```
 
 | Key | Values | What it does |
@@ -291,3 +292,4 @@ the only place the *artifact the phone installs* comes from.
 | 2026-12-16 | `settings.txt` gets a second key, `crash_test = 1`: the app raises SIGSEGV on purpose two seconds after the first frame, so the signal handler and the shared log can be checked on the phone in one run | host: 2 unit tests for the key/value reader, 32 in total; `clippy -D warnings` clean on host and on `aarch64-linux-android`. On the phone: **not yet run** |
 | 2026-12-16 | A panic while the GPU is set up is caught instead of aborting through `extern "C"`, and the log says `first frame presented` once the compositor has a frame | host: `clippy -D warnings` clean, 32 tests still pass; `cargo ndk` builds for `aarch64-linux-android`. On the phone: **not yet run** |
 | 2026-12-16 | Desktop CI state after the port, on `9a784b1`: `rust (ubuntu-24.04)` green. macOS and Windows compile and run the whole workspace, and the 32 `rbr-android` host tests pass on both; they still fail on tests the port does not touch: `rerbr-contacts::props::tests::props_dropped_on_the_ground_come_to_rest_and_sleep` on macOS, and two `rbr-launcher` `data_folder` path tests on Windows. Recorded, not fixed: neither is Android code | CI runs [49798393361](https://github.com/fleazzy-max/rerbr_android/actions/runs/49798393361) |
+| 2026-12-16 | `settings.txt` moves to `Android/media/<package>`, where a file manager can write it, with the app's own folder as a fallback; the first run writes a commented template there | host: a test that the template sets nothing, 33 in total; `clippy -D warnings` clean on host and on `aarch64-linux-android`. On the phone: **not yet run** |
