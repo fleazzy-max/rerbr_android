@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The app's only activity is the system's NativeActivity: `android-activity` loads `librbr_android.so` and calls
-     `android_main`. There is no Java in the app (`hasCode`), so nothing here can drift from the Rust entry point. -->
+<!-- The app's activity is `RerbrActivity`, a NativeActivity with one addition: it ends the process when it is
+     destroyed, because winit cannot make a second event loop in one process. `android-activity` loads
+     `librbr_android.so` and calls `android_main`; the rest of the app is Rust. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- wgpu prefers Vulkan 1.0.3 and falls back to OpenGL ES 3.0 and then to the software adapter, so neither is
@@ -16,12 +17,12 @@
 
     <application
         android:allowBackup="false"
-        android:hasCode="false"
+        android:hasCode="true"
         android:label="ReRBR"
         android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
 
         <activity
-            android:name="android.app.NativeActivity"
+            android:name="dev.rerbr.android.RerbrActivity"
             android:configChanges="orientation|keyboard|keyboardHidden|navigation|screenSize|screenLayout|smallestScreenSize|uiMode|density|layoutDirection"
             android:exported="true"
             android:label="ReRBR"

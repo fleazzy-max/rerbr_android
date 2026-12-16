@@ -2432,6 +2432,7 @@ version = "0.1.0-alpha.10"
 dependencies = [
  "android-activity",
  "futures-executor",
+ "jni 0.21.1",
  "libc",
  "wgpu",
  "winit",

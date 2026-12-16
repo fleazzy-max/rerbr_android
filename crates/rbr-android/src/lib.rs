@@ -21,6 +21,8 @@ mod quality;
 mod settings;
 #[cfg(any(target_os = "android", test))]
 mod touch;
+#[cfg(target_os = "android")]
+mod ui;
 
 #[cfg(target_os = "android")]
 mod app;

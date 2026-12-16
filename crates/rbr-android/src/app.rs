@@ -17,7 +17,7 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::platform::android::EventLoopBuilderExtAndroid;
 use winit::window::{Window, WindowId};
 
-use crate::{crash, logging, paths, perf, quality, settings, touch};
+use crate::{crash, logging, paths, perf, quality, settings, touch, ui};
 
 /// The colour the screen clears to when nothing is touched (a dark red, so that a black screen is never mistaken for
 /// a frame).
@@ -64,18 +64,32 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
         }
         (None, None) => logging::error("no log file: nothing this run writes will outlive it"),
     }
-    let event_loop = match EventLoop::builder().with_android_app(app).build() {
+    let log = files.shared.clone().or_else(|| files.private.clone());
+    let event_loop = match EventLoop::builder().with_android_app(app.clone()).build() {
         Ok(event_loop) => event_loop,
         Err(e) => {
+            // winit keeps one event loop per process, so this is a launch in a process that outlived its activity.
+            // The activity is alive, so the reason can be shown; then the process ends and the next launch is a new
+            // one. (`RerbrActivity` ends the process with the activity, so this is the leftover case.)
             logging::error(&format!("event loop: {e}"));
-            return;
+            let text = ui::message("ReRBR could not start its event loop", &e.to_string(), log.as_deref());
+            ui::show_and_wait(&app, &text);
+            end_process("the event loop could not be made");
         }
     };
-    let mut shell = Shell { settings: settings_paths(&data, shared_logs.as_deref()), ..Shell::default() };
+    let mut shell =
+        Shell { app: Some(app), log, settings: settings_paths(&data, shared_logs.as_deref()), ..Shell::default() };
     if let Err(e) = event_loop.run_app(&mut shell) {
         logging::error(&format!("event loop: {e}"));
     }
-    logging::info("event loop ended");
+    end_process("the event loop ended");
+}
+
+/// Ends the process, because winit cannot build a second event loop in one: a process that outlives its loop can
+/// never start the app again (`EventLoop can't be recreated`, the A04e's relaunch failure).
+fn end_process(reason: &str) -> ! {
+    logging::info(&format!("ending the process: {reason}"));
+    std::process::exit(0)
 }
 
 /// The surface's size: the screen scaled for the quality level, then fitted inside the GPU's largest texture.
@@ -102,6 +116,12 @@ struct Shell {
     shown: touch::Controls,
     /// The places a `settings.txt` may be, best first: the folder a file manager can reach, then the app's own.
     settings: Vec<PathBuf>,
+    /// The activity, for the one thing that must be said without a GPU.
+    app: Option<android_activity::AndroidApp>,
+    /// The log a failure points at.
+    log: Option<PathBuf>,
+    /// A startup failure is said once, not on every resume that retries.
+    error_shown: bool,
 }
 
 /// The surface and the device that draws to it.
@@ -128,15 +148,12 @@ impl ApplicationHandler for Shell {
         // already written it to the log, so the app can close cleanly instead and leave the log readable.
         let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.open(event_loop)));
         match opened {
-            Ok(Ok(())) => logging::info("window and surface ready"),
-            Ok(Err(e)) => {
-                logging::error(&format!("window: {e}"));
-                event_loop.exit();
+            Ok(Ok(())) => {
+                logging::info("window and surface ready");
+                self.error_shown = false;
             }
-            Err(_) => {
-                logging::error("window: a panic during setup, backtrace above; closing");
-                event_loop.exit();
-            }
+            Ok(Err(e)) => self.failed(event_loop, "The window and the GPU could not be made", &e),
+            Err(_) => self.failed(event_loop, "The app failed while making the window", "the backtrace is in the log"),
         }
     }
 
@@ -158,6 +175,23 @@ impl ApplicationHandler for Shell {
 }
 
 impl Shell {
+    /// Says a startup failure on the screen, and leaves the loop running: the dialog's Close finishes the activity,
+    /// and the activity's end is what ends the loop and the process.
+    ///
+    /// Without a dialog there is nothing to look at, so the app closes instead of sitting on a black screen.
+    fn failed(&mut self, event_loop: &ActiveEventLoop, what: &str, detail: &str) {
+        logging::error(&format!("startup: {what}: {detail}"));
+        if self.error_shown {
+            return;
+        }
+        self.error_shown = true;
+        let text = ui::message(what, detail, self.log.as_deref());
+        if !self.app.as_ref().is_some_and(|app| ui::show(app, &text)) {
+            logging::error("startup: no dialog could be shown; closing");
+            event_loop.exit();
+        }
+    }
+
     /// Makes the window, its surface and the device, and draws the first frame.
     fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
         let attributes = Window::default_attributes().with_title("ReRBR");
