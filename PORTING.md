@@ -321,3 +321,18 @@ the only place the *artifact the phone installs* comes from.
 | 2026-12-16 | Backend fallback: the instance asked for whatever `WGPU_BACKEND` or the defaults allowed and gave up on the first failure. It now tries Vulkan and then OpenGL ES explicitly, each with the software adapter as a last try, and logs which one answered (`backend: Vulkan`) | `clippy -D warnings` clean for `aarch64-linux-android`. On the A04e: **not yet run** (its Vulkan adapter is the one that works; the GLES path is for phones like a Vulkan-less Mali) |
 | 2026-12-16 | Compatibility: the build is now two ABIs (`arm64-v8a`, `armeabi-v7a`), packaged as one APK each (`splits.abi`) so a phone downloads only its own library, and `minSdk` drops 26 → 24, Vulkan 1.0's floor. The workflow builds both, strips both, and checks each APK's library against the built one and its launcher entry with `aapt2` | `cargo check` clean for `aarch64-linux-android` and `armv7-linux-androideabi`; workflow YAML parsed. On the A04e: **not yet run** (the arm64 APK is the one it needs) |
 | 2026-12-16 | The frame rate now steers the preset: `quality::Auto` drops one level when two windows in a row average under 30 fps (`TARGET_FPS`), rebuilding the surface at the lighter scale and latency, and never climbs back on its own. `perf::Summary` carries the rate instead of a formatted line so the governor can read it. The A04e starts at `low` (its PowerVR name is in the weak list), which is half resolution, one frame in flight | host: 4 governor tests (two slow windows, never below low, a fast window clears the count, the 30 fps boundary) and the 4 frame-time tests, 38 in total; `clippy -D warnings` clean for host and `aarch64-linux-android`. On the A04e: **not yet run** |
+
+## The next phone test (Galaxy A04e)
+
+What to check after installing `app-arm64-v8a-debug.apk`, and the line in `logs/crash.log` that says it happened:
+
+| Step | What the screen does | What the log says |
+| --- | --- | --- |
+| 1. Open the app | a dark red screen, within a second or two | `backend: Vulkan`, `adapter: AdapterInfo { name: "PowerVR Rogue GE8320", … }`, `adapter limits: texture 4096x4096, …`, `quality: low (render scale 0.50, 1 frames in flight, chosen from the adapter's name)`, `surface 360x800 … at most 4096 on a side`, `first frame presented` |
+| 2. Home, then back | the red screen again | `suspended`, then `window and surface ready` |
+| 3. Close the app (back), open it again | the red screen again, **not** a close | a new `rbr-android … starting` with a fresh `event loop` line; **no** `EventLoop can't be recreated` |
+| 4. Touch the left half, drag | the red brightens toward the right | `touch: steering 0.42, throttle 0.00, brake 0.00, handbrake false` |
+| 5. Wait 10 s | — | `fps 60.0 over 5.0 s, …` (the clear pass should sit at the screen's rate) |
+| 6. If it fails instead | a dialog: what failed, why, and the log path | `startup: …` and the same reason |
+
+A black screen, a close with no dialog, or a `startup:` line that the screen never showed are all failures worth a log.
