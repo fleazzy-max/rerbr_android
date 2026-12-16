@@ -97,6 +97,8 @@ struct Gpu {
     config: wgpu::SurfaceConfiguration,
     quality: quality::Quality,
     frames: perf::FrameTimes,
+    /// Frames handed to the compositor, so the log says when the screen first had something on it.
+    presented: u32,
     last_frame: Option<Instant>,
 }
 
@@ -105,10 +107,17 @@ impl ApplicationHandler for Shell {
         if self.window.is_some() {
             return;
         }
-        match self.open(event_loop) {
-            Ok(()) => logging::info("window and surface ready"),
-            Err(e) => {
+        // A panic while the GPU is set up would unwind out of an `extern "C"` frame and abort; the panic hook has
+        // already written it to the log, so the app can close cleanly instead and leave the log readable.
+        let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.open(event_loop)));
+        match opened {
+            Ok(Ok(())) => logging::info("window and surface ready"),
+            Ok(Err(e)) => {
                 logging::error(&format!("window: {e}"));
+                event_loop.exit();
+            }
+            Err(_) => {
+                logging::error("window: a panic during setup, backtrace above; closing");
                 event_loop.exit();
             }
         }
@@ -220,6 +229,7 @@ impl Shell {
             config,
             quality: chosen,
             frames: perf::FrameTimes::default(),
+            presented: 0,
             last_frame: None,
         });
         self.redraw();
@@ -299,6 +309,10 @@ impl Shell {
         }
         gpu.queue.submit(Some(encoder.finish()));
         gpu.queue.present(frame);
+        gpu.presented += 1;
+        if gpu.presented == 1 {
+            logging::info("first frame presented");
+        }
         if let Some(line) = gpu.frames.summary(now) {
             logging::info(&line);
         }
