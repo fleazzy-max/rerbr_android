@@ -175,6 +175,8 @@ struct Gpu {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     quality: quality::Quality,
+    /// Drops the level when the phone cannot hold the target frame rate.
+    auto: quality::Auto,
     /// The adapter's largest texture on a side: nothing drawn may exceed it.
     max_dimension: u32,
     frames: perf::FrameTimes,
@@ -330,6 +332,7 @@ impl Shell {
             queue,
             config,
             quality: chosen,
+            auto: quality::Auto::default(),
             max_dimension,
             frames: perf::FrameTimes::default(),
             presented: 0,
@@ -416,9 +419,38 @@ impl Shell {
         if gpu.presented == 1 {
             logging::info("first frame presented");
         }
-        if let Some(line) = gpu.frames.summary(now) {
-            logging::info(&line);
+        let mut next = None;
+        if let Some(summary) = gpu.frames.summary(now) {
+            logging::info(&summary.to_string());
+            next = gpu.auto.observe(gpu.quality, summary.fps);
         }
         window.request_redraw();
+        if let Some(next) = next {
+            self.apply_quality(next);
+        }
+    }
+
+    /// Switches to a lighter level: the surface is rebuilt at its scale, and the log says why.
+    fn apply_quality(&mut self, next: quality::Quality) {
+        let (Some(window), Some(gpu)) = (&self.window, &mut self.gpu) else {
+            return;
+        };
+        logging::info(&format!(
+            "quality: {} -> {} (under {} fps for two windows in a row)",
+            gpu.quality.name(),
+            next.name(),
+            quality::TARGET_FPS
+        ));
+        gpu.quality = next;
+        let (width, height) = fit(window.inner_size(), next, gpu.max_dimension);
+        gpu.config.width = width;
+        gpu.config.height = height;
+        gpu.config.desired_maximum_frame_latency = next.frames_in_flight();
+        gpu.surface.configure(&gpu.device, &gpu.config);
+        logging::info(&format!(
+            "surface {width}x{height} at {:.2} scale, {} frames in flight",
+            next.render_scale(),
+            next.frames_in_flight()
+        ));
     }
 }

@@ -24,21 +24,39 @@ impl FrameTimes {
         self.worst = self.worst.max(frame);
     }
 
-    /// The line for the window that just ended, if one ended: `fps 60.0 over 5.0 s, 300 frames, worst 41.2`.
-    pub fn summary(&mut self, at: Instant) -> Option<String> {
+    /// The window that just ended, if one ended: `fps 60.0 over 5.0 s, 300 frames, worst 41.2`.
+    pub fn summary(&mut self, at: Instant) -> Option<Summary> {
         let started = self.started?;
         let elapsed = at.saturating_duration_since(started);
         if elapsed < WINDOW {
             return None;
         }
         let seconds = elapsed.as_secs_f64();
-        let fps = f64::from(self.frames) / seconds;
-        let worst = if self.worst.is_zero() { 0.0 } else { 1.0 / self.worst.as_secs_f64() };
-        let line = format!("fps {fps:.1} over {seconds:.1} s, {} frames, worst {worst:.1}", self.frames);
+        let summary = Summary {
+            fps: (f64::from(self.frames) / seconds) as f32,
+            seconds,
+            frames: self.frames,
+            worst_fps: if self.worst.is_zero() { 0.0 } else { (1.0 / self.worst.as_secs_f64()) as f32 },
+        };
         self.started = Some(at);
         self.frames = 0;
         self.worst = Duration::ZERO;
-        Some(line)
+        Some(summary)
+    }
+}
+
+/// One window's frame rate: what the log says, and what the quality governor reads.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Summary {
+    pub fps: f32,
+    pub seconds: f64,
+    pub frames: u32,
+    pub worst_fps: f32,
+}
+
+impl std::fmt::Display for Summary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "fps {:.1} over {:.1} s, {} frames, worst {:.1}", self.fps, self.seconds, self.frames, self.worst_fps)
     }
 }
 
@@ -59,7 +77,7 @@ mod tests {
     #[test]
     fn reports_sixty_frames_a_second() {
         let (end, mut times) = frames(300, Duration::from_micros(16_667), Instant::now());
-        let line = times.summary(end).expect("a window ended");
+        let line = times.summary(end).expect("a window ended").to_string();
         assert!(line.starts_with("fps 60.0 over 5.0 s, 300 frames"), "{line}");
         assert!(line.contains("worst 60.0"), "{line}");
     }
@@ -76,7 +94,7 @@ mod tests {
         let mut times = FrameTimes::default();
         times.record(start, Duration::from_millis(16));
         times.record(start + Duration::from_millis(16), Duration::from_millis(200));
-        let line = times.summary(start + Duration::from_secs(5)).expect("a window ended");
+        let line = times.summary(start + Duration::from_secs(5)).expect("a window ended").to_string();
         assert!(line.contains("worst 5.0"), "{line}");
     }
 
@@ -85,7 +103,7 @@ mod tests {
         let (end, mut times) = frames(300, Duration::from_micros(16_667), Instant::now());
         assert!(times.summary(end).is_some());
         assert_eq!(times.summary(end), None, "the new window has no time or frames yet");
-        let line = times.summary(end + Duration::from_secs(5)).expect("the new window ended");
+        let line = times.summary(end + Duration::from_secs(5)).expect("the new window ended").to_string();
         assert!(line.contains("0 frames"), "{line}");
     }
 }

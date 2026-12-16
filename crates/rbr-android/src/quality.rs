@@ -88,6 +88,48 @@ pub fn fit_within(width: u32, height: u32, max_dimension: u32) -> (u32, u32) {
     scaled_size(width.max(1), height.max(1), scale)
 }
 
+/// The frame rate the low preset aims at on the baseline phone (Galaxy A04e, PowerVR GE8320).
+pub const TARGET_FPS: f32 = 30.0;
+
+/// How many windows in a row under the target before the level drops: one slow window is a hitch (the launcher
+/// starting, a notification), two is the phone.
+const SLOW_WINDOWS: u32 = 2;
+
+impl Quality {
+    /// The next level down, or `None` at the bottom.
+    pub fn step_down(self) -> Option<Quality> {
+        match self {
+            Quality::High => Some(Quality::Medium),
+            Quality::Medium => Some(Quality::Low),
+            Quality::Low => None,
+        }
+    }
+}
+
+/// Drops the level when the phone cannot hold [`TARGET_FPS`], and never climbs back on its own: a level that was
+/// too heavy once will be again, and stepping up and down every few seconds is worse to play than staying low.
+#[derive(Debug, Default)]
+pub struct Auto {
+    slow: u32,
+}
+
+impl Auto {
+    /// Adds one finished window's average frame rate; the level to switch to, when two windows in a row were under
+    /// the target and there is a level left below.
+    pub fn observe(&mut self, level: Quality, fps: f32) -> Option<Quality> {
+        if fps >= TARGET_FPS {
+            self.slow = 0;
+            return None;
+        }
+        self.slow += 1;
+        if self.slow < SLOW_WINDOWS {
+            return None;
+        }
+        self.slow = 0;
+        level.step_down()
+    }
+}
+
 /// The level `settings.txt` asks for, from a line `quality = low`; `None` when the file says nothing usable.
 pub fn parse_settings(text: &str) -> Option<Quality> {
     crate::settings::value(text, "quality").and_then(Quality::from_name)
@@ -150,6 +192,40 @@ mod tests {
         assert_eq!(scaled_size(2000, 1000, 0.75), (1500, 750));
         assert_eq!(scaled_size(2000, 1000, 1.0), (2000, 1000));
         assert_eq!(scaled_size(2340, 1080, 0.5), (1170, 540));
+    }
+
+    #[test]
+    fn the_level_drops_only_after_two_slow_windows() {
+        let mut auto = Auto::default();
+        assert_eq!(auto.observe(Quality::High, 20.0), None, "one slow window is a hitch");
+        assert_eq!(auto.observe(Quality::High, 20.0), Some(Quality::Medium));
+        assert_eq!(auto.observe(Quality::Medium, 20.0), None, "the count starts again");
+        assert_eq!(auto.observe(Quality::Medium, 20.0), Some(Quality::Low));
+    }
+
+    #[test]
+    fn the_level_never_drops_below_low() {
+        let mut auto = Auto::default();
+        for _ in 0..6 {
+            assert_eq!(auto.observe(Quality::Low, 12.0), None);
+        }
+    }
+
+    #[test]
+    fn a_fast_window_clears_the_count() {
+        let mut auto = Auto::default();
+        assert_eq!(auto.observe(Quality::High, 20.0), None);
+        assert_eq!(auto.observe(Quality::High, 45.0), None, "the phone recovered");
+        assert_eq!(auto.observe(Quality::High, 20.0), None, "so this is the first slow one again");
+        assert_eq!(auto.observe(Quality::High, 20.0), Some(Quality::Medium));
+    }
+
+    #[test]
+    fn the_target_is_thirty_frames_a_second() {
+        let mut auto = Auto::default();
+        assert_eq!(auto.observe(Quality::High, TARGET_FPS), None, "at the target is not under it");
+        assert_eq!(auto.observe(Quality::High, TARGET_FPS - 0.1), None);
+        assert_eq!(auto.observe(Quality::High, TARGET_FPS - 0.1), Some(Quality::Medium));
     }
 
     #[test]
