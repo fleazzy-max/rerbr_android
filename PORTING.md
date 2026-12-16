@@ -3,8 +3,26 @@
 Status of this document: living plan. It records what blocks an Android build today (with the code that blocks it),
 the milestone order, and for each milestone what is **verified** and what still needs a test on the phone.
 
-Target: `aarch64-linux-android`, one APK for a Galaxy S22 (SM-S901B: Exynos 2200, Mali Xclipse 920 / or SM-S906
-Snapdragon 8 Gen 1 with Adreno 730, Android 12+ with Vulkan 1.1). `arm64-v8a` only; no 32-bit ABIs.
+Target: `arm64-v8a` and `armeabi-v7a`, one APK each.
+
+## The baseline phone: Galaxy A04e (SM-A042F)
+
+Every decision here is measured against the weakest phone that has to run it, not the strongest:
+
+| | |
+| --- | --- |
+| GPU | PowerVR Rogue GE8320, `IntegratedGpu`, Vulkan 1.13 driver |
+| Largest texture | **4096** on a side (this is what refused wgpu's default device: see the log below) |
+| Screen | 720 x 1600 |
+| Android | 13 (API 33) |
+| Preset it gets | `low`: half-size surface (360 x 800), one frame in flight |
+| Target | a steady 30 fps (`quality::TARGET_FPS`) |
+
+The reference phone (Galaxy S22, Xclipse 920 / Adreno 730) is what "scale up on stronger phones" means: the level
+comes from the adapter's name, and `quality::Auto` drops it if the phone cannot hold 30 fps.
+
+Nothing here may add work the A04e cannot do: no compute passes, no render targets wider than 4096, no features
+without a fallback.
 
 Rules for this port (from the requester, kept here so they survive sessions):
 
