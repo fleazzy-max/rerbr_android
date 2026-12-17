@@ -89,7 +89,7 @@ public class StartActivity extends Activity {
         start = Theme.primary(this, "Start game", view -> startActivity(new Intent(this, RerbrActivity.class)));
         column.addView(start);
 
-        column.addView(Theme.disabled(this, "Controls — next build"));
+        column.addView(Theme.text(this, "Controls", view -> startActivity(new Intent(this, ControlsActivity.class))));
         column.addView(Theme.disabled(this, "Saves and settings — next build"));
         column.addView(Theme.text(this, "Change game folder", view -> gameFiles()));
 

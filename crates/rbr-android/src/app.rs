@@ -90,6 +90,8 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
         settings: settings_paths(&data, shared_logs.as_deref()),
         ..Shell::default()
     };
+    shell.layout =
+        shell.settings_text().map_or_else(touch::Layout::default, |text| touch::Layout::from_settings(&text));
     if let Err(e) = event_loop.run_app(&mut shell) {
         logging::error(&format!("event loop: {e}"));
     }
@@ -179,6 +181,8 @@ struct Shell {
     hud: Option<(Instant, u32)>,
     /// What the game's own lists name, once they have been read.
     lists: Option<game::Lists>,
+    /// The touch layout the player set, read from `settings.txt` at startup.
+    layout: touch::Layout,
     /// The log a failure points at.
     log: Option<PathBuf>,
     /// A startup failure is said once, not on every resume that retries.
@@ -345,7 +349,8 @@ impl Shell {
                 unsafe { libc::raise(libc::SIGSEGV) };
             });
         }
-        self.controls = touch::TouchControls::new(size.width as f32, size.height as f32);
+        self.controls = touch::TouchControls::with_layout(size.width as f32, size.height as f32, self.layout);
+        logging::info(&format!("touch layout: {}", self.layout.line()));
         self.window = Some(window);
         self.gpu = Some(Gpu {
             _instance: instance,

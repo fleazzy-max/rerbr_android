@@ -16,6 +16,85 @@ pub struct Controls {
     pub handbrake: bool,
 }
 
+/// The touch layout, in fractions of the screen: the player moves and resizes these, and the game reads them.
+///
+/// Every number is a share of the screen, so a layout made on one phone lands on another in the same place relative
+/// to the thumbs, and survives the rotation the game forces.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Layout {
+    /// The steering strip's share of the width, from the left edge.
+    pub steering: f32,
+    /// How far from the middle of the strip asks for nothing.
+    pub deadzone: f32,
+    /// A multiplier on the travel: below 1 is gentler, above 1 reaches full lock sooner.
+    pub sensitivity: f32,
+    /// The pedals' and handbrake's boxes: x, y, width, height.
+    pub throttle: [f32; 4],
+    pub brake: [f32; 4],
+    pub handbrake: [f32; 4],
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            steering: 0.45,
+            deadzone: 0.08,
+            sensitivity: 1.0,
+            brake: [0.55, 0.0, 0.45, 0.5],
+            throttle: [0.55, 0.5, 0.45, 0.5],
+            handbrake: [0.44, 0.0, 0.12, 0.2],
+        }
+    }
+}
+
+impl Layout {
+    /// The layout `settings.txt` asks for, on top of the default: a missing or unreadable line keeps its default.
+    pub fn from_settings(text: &str) -> Self {
+        let mut layout = Self::default();
+        if let Some(value) = number(text, "steering_share") {
+            layout.steering = value.clamp(0.15, 0.8);
+        }
+        if let Some(value) = number(text, "steering_deadzone") {
+            layout.deadzone = value.clamp(0.0, 0.4);
+        }
+        if let Some(value) = number(text, "steering_sensitivity") {
+            layout.sensitivity = value.clamp(0.25, 2.0);
+        }
+        layout.brake = rect(text, "brake", layout.brake);
+        layout.throttle = rect(text, "throttle", layout.throttle);
+        layout.handbrake = rect(text, "handbrake", layout.handbrake);
+        layout
+    }
+
+    /// What the log says about it: the numbers a report has to carry to be worth anything.
+    pub fn line(&self) -> String {
+        format!(
+            "steering {:.2}, deadzone {:.2}, sensitivity {:.2}, brake {:?}, throttle {:?}, handbrake {:?}",
+            self.steering, self.deadzone, self.sensitivity, self.brake, self.throttle, self.handbrake
+        )
+    }
+}
+
+/// The number `key` holds, when it holds one.
+fn number(text: &str, key: &str) -> Option<f32> {
+    crate::settings::value(text, key)?.parse().ok()
+}
+
+/// A box from `key = x,y,w,h`, kept as it is when the line is missing or is not four numbers in 0..1.
+fn rect(text: &str, key: &str, default: [f32; 4]) -> [f32; 4] {
+    let Some(value) = crate::settings::value(text, key) else { return default };
+    let parts: Vec<f32> = value.split(',').filter_map(|part| part.trim().parse().ok()).collect();
+    if parts.len() != 4 || parts.iter().any(|part| !(0.0..=1.0).contains(part)) {
+        return default;
+    }
+    [parts[0], parts[1], parts[2], parts[3]]
+}
+
+/// Whether `point` (across, down) is inside `box`.
+fn inside(box_: [f32; 4], point: (f32, f32)) -> bool {
+    (box_[0]..box_[0] + box_[2]).contains(&point.0) && (box_[1]..box_[1] + box_[3]).contains(&point.1)
+}
+
 /// Where a touch landed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Control {
@@ -24,16 +103,6 @@ enum Control {
     Brake,
     Handbrake,
 }
-
-/// The steering strip's share of the width: the left hand.
-const STEERING: f32 = 0.45;
-/// The pedals' share of the width: the right hand.
-const PEDALS: f32 = 0.55;
-/// The middle of the strip asks for no steering.
-const DEAD_ZONE: f32 = 0.08;
-/// The handbrake's square, in the middle of the top edge.
-const HANDBRAKE_WIDTH: f32 = 0.12;
-const HANDBRAKE_HEIGHT: f32 = 0.2;
 
 /// A touch that is down.
 #[derive(Debug, Clone, Copy)]
@@ -49,13 +118,20 @@ struct Touch {
 pub struct TouchControls {
     width: f32,
     height: f32,
+    layout: Layout,
     touches: Vec<Touch>,
 }
 
 impl TouchControls {
-    /// The layout for a screen this size.
-    pub fn new(width: f32, height: f32) -> Self {
-        Self { width, height, touches: Vec::new() }
+    /// The player's layout for a screen this size.
+    pub fn with_layout(width: f32, height: f32, layout: Layout) -> Self {
+        Self { width, height, layout, touches: Vec::new() }
+    }
+
+    /// The layout in use, for a test to read back.
+    #[cfg(test)]
+    pub fn layout(&self) -> Layout {
+        self.layout
     }
 
     /// The screen changed size; the touches that are down keep their place across the new screen.
@@ -67,7 +143,7 @@ impl TouchControls {
     /// A finger went down.
     pub fn start(&mut self, id: u64, x: f32, y: f32) {
         if let Some(control) = self.control_at(x, y) {
-            let across = (x / (self.width * STEERING)).clamp(0.0, 1.0);
+            let across = (x / (self.width * self.layout.steering)).clamp(0.0, 1.0);
             self.touches.push(Touch { id, control, across });
         }
     }
@@ -77,7 +153,7 @@ impl TouchControls {
     pub fn moved(&mut self, id: u64, x: f32, _y: f32) {
         let Some(touch) = self.touches.iter_mut().find(|touch| touch.id == id) else { return };
         if touch.control == Control::Steering {
-            touch.across = (x / (self.width * STEERING)).clamp(0.0, 1.0);
+            touch.across = (x / (self.width * self.layout.steering)).clamp(0.0, 1.0);
         }
     }
 
@@ -91,7 +167,9 @@ impl TouchControls {
         let mut controls = Controls::default();
         for touch in &self.touches {
             match touch.control {
-                Control::Steering => controls.steering = steer(touch.across),
+                Control::Steering => {
+                    controls.steering = steer(touch.across, self.layout.deadzone, self.layout.sensitivity);
+                }
                 Control::Throttle => controls.throttle = 1.0,
                 Control::Brake => controls.brake = 1.0,
                 Control::Handbrake => controls.handbrake = true,
@@ -106,30 +184,35 @@ impl TouchControls {
         if width <= 0.0 || height <= 0.0 {
             return None;
         }
-        let (across, down) = (x / width, y / height);
-        let middle = (1.0 - HANDBRAKE_WIDTH) / 2.0;
-        if down <= HANDBRAKE_HEIGHT && (middle..middle + HANDBRAKE_WIDTH).contains(&across) {
+        let point = (x / width, y / height);
+        // The handbrake is checked first: it sits over the brake's top corner.
+        if inside(self.layout.handbrake, point) {
             return Some(Control::Handbrake);
         }
-        if across <= STEERING {
-            return Some(Control::Steering);
+        if inside(self.layout.brake, point) {
+            return Some(Control::Brake);
         }
-        if across >= PEDALS {
-            return Some(if down < 0.5 { Control::Brake } else { Control::Throttle });
+        if inside(self.layout.throttle, point) {
+            return Some(Control::Throttle);
+        }
+        if point.0 <= self.layout.steering {
+            return Some(Control::Steering);
         }
         None
     }
 }
 
 /// 0 in the middle of the strip, -1 at its left edge, 1 at its right, nothing inside the dead zone.
-fn steer(across: f32) -> f32 {
+///
+/// The travel is rescaled so the edge of the dead zone is the start of it rather than a jump, then multiplied by the
+/// player's sensitivity and clamped: a gentle setting reaches full lock only at the edge, a quick one well before it.
+fn steer(across: f32, deadzone: f32, sensitivity: f32) -> f32 {
     let offset = across * 2.0 - 1.0;
-    if offset.abs() <= DEAD_ZONE {
+    if offset.abs() <= deadzone {
         return 0.0;
     }
-    // Rescale so that the edge of the dead zone is still the start of the travel, not a jump.
-    let travel = (offset.abs() - DEAD_ZONE) / (1.0 - DEAD_ZONE);
-    travel.copysign(offset)
+    let travel = (offset.abs() - deadzone) / (1.0 - deadzone);
+    (travel * sensitivity).clamp(0.0, 1.0).copysign(offset)
 }
 
 #[cfg(test)]
@@ -138,7 +221,51 @@ mod tests {
 
     /// A phone in landscape.
     fn screen() -> TouchControls {
-        TouchControls::new(2000.0, 1000.0)
+        TouchControls::with_layout(2000.0, 1000.0, Layout::default())
+    }
+
+    #[test]
+    fn the_layout_is_said_in_the_log() {
+        let touch = TouchControls::with_layout(2000.0, 1000.0, Layout::default());
+        assert!(touch.layout().line().contains("sensitivity 1.00"), "{}", touch.layout().line());
+    }
+
+    #[test]
+    fn the_settings_move_and_resize_the_buttons() {
+        let layout = Layout::from_settings("throttle = 0.1,0.1,0.2,0.2\nsteering_share = 0.3");
+        let mut touch = TouchControls::with_layout(1000.0, 1000.0, layout);
+        touch.start(1, 150.0, 150.0);
+        assert_eq!(touch.controls().throttle, 1.0, "inside the moved throttle");
+        touch.end(1);
+        touch.start(2, 900.0, 900.0);
+        assert_eq!(touch.controls().throttle, 0.0, "where the throttle used to be is nothing now");
+    }
+
+    #[test]
+    fn sensitivity_reaches_full_lock_sooner() {
+        let quick = Layout { sensitivity: 2.0, ..Layout::default() };
+        let mut touch = TouchControls::with_layout(2000.0, 1000.0, quick);
+        touch.start(1, 780.0, 500.0);
+        assert_eq!(touch.controls().steering, 1.0, "most of the way across is full lock at 2.0");
+        touch.end(1);
+        let mut gentle = TouchControls::with_layout(2000.0, 1000.0, Layout { sensitivity: 0.5, ..Layout::default() });
+        gentle.start(1, 780.0, 500.0);
+        assert!(gentle.controls().steering < 0.75, "the same place is gentler at 0.5");
+    }
+
+    #[test]
+    fn a_wide_deadzone_asks_for_nothing_further_out() {
+        let wide = Layout { deadzone: 0.3, ..Layout::default() };
+        let mut touch = TouchControls::with_layout(2000.0, 1000.0, wide);
+        touch.start(1, 500.0, 500.0);
+        assert_eq!(touch.controls().steering, 0.0);
+        assert_eq!(Layout::default().deadzone, 0.08, "a bad line keeps the default");
+    }
+
+    #[test]
+    fn a_broken_rectangle_line_keeps_the_default() {
+        assert_eq!(Layout::from_settings("throttle = 0.5,0.5"), Layout::default());
+        assert_eq!(Layout::from_settings("throttle = 2,0,1,1"), Layout::default());
     }
 
     #[test]
@@ -213,7 +340,7 @@ mod tests {
 
     #[test]
     fn a_screen_that_is_not_measured_yet_ignores_touches() {
-        let mut touch = TouchControls::new(0.0, 0.0);
+        let mut touch = TouchControls::with_layout(0.0, 0.0, Layout::default());
         touch.start(1, 10.0, 10.0);
         assert_eq!(touch.controls(), Controls::default());
     }
