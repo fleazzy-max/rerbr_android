@@ -185,17 +185,9 @@ Phone test: download the `rerbr-android-debug-apk` artifact (about 14 MB) on the
 source, install, open ReRBR. Expected: a dark red screen filling the display, no title bar. Report the colour you see
 and whether it appears at once or after a black delay.
 
-**Blocked on push access.** The commits are on branch `android-arm64` in the local checkout, and the branch cannot be
-pushed to `fleazzy-max/rerbr_android`: the credential this environment holds for GitHub authenticates as
-`fleazzy-max` but has no write permission on the repository (`git push` → `403 Permission to
-fleazzy-max/rerbr_android.git denied to fleazzy-max`; the API answers `403 Resource not accessible by integration` for
-a ref write). No workflow can run until that is fixed. Two ways to fix it, either is enough:
-
-1. Re-authorize the GitHub connection with repository write access (the token needs `repo` and `workflow` scopes, the
-   second because this branch adds `.github/workflows/android.yml`), or
-2. Give a fine-grained personal access token for `fleazzy-max/rerbr_android` with Contents: read and write, and
-   Workflows: read and write.
-
+**Verified on the phone (2026-12-16).** The requester installed this on the Galaxy A04e and reported it working: the
+app opens, draws, and stays open. The push-access problem this section used to record is solved — the branch is
+pushed with the `REPO_PAT` secret and every build comes from Actions.
 
 ### Milestone 2 — app launches and renders a blank screen
 
@@ -209,7 +201,35 @@ a ref write). No workflow can run until that is fixed. Two ways to fix it, eithe
 Phone test: open, background, return, rotate-lock, open again. Expect the same screen each time, no crash, and the
 Share button producing a text share sheet with the log.
 
+**State:** the launch, the surface, suspend/resume, the relaunch fix, the on-screen error dialog, the OpenGL ES
+fallback, the 32-bit APK and the quality governor are built and in the APK; the requester confirmed the app runs on
+the A04e. The **Share log** button is still not written — the log is shareable from a file manager, which is how it
+reached this session (`a04e-crash-log.zip`).
+
+### Milestone 2.5 — the game files are found, checked and listed
+
+Added before the menu, because the menu has nothing to list without them.
+
+- `game.rs`: the retail `Root\` layout is looked for (four files, two folders, case-insensitive), NGP's
+  `physics.rbz` reported separately, and the car and stage lists parsed with `rbr_formats::ini`.
+- The folder picker (`Picker.java`, the system's own chooser), All files access on the first tap, and the choice
+  checked before it is written to `settings.txt` as `game = <path>`.
+- The default folder is `Android/media/dev.rerbr.android/rbr`, which needs no permission at all.
+- The overlay (`Overlay.java`) shows the frame rate, the process's memory and the content counts once a second.
+
+Phone test: copy the game folder to `Android/media/dev.rerbr.android/rbr/` (or tap **Choose folder** and pick it),
+then open the app. Expected: no dialog, a line like `fps 60 · 412 MB · 118 cars, 42 stages` in the top-left corner,
+and `game lists: …` in `crash.log`. A dialog naming missing parts means the folder is not the game's root.
+
 ### Milestone 3 — the menu loads
+
+**Not started.** What stands in the way is architectural, not a missing button: the launcher starts `viewer` and
+`rbr-standalone` as **child processes** (`crates/rbr-launcher/src/main.rs:3`, `command.rs:918`), which an Android app
+cannot do; `rbr-input` links SDL3 unconditionally and `rbr-render` pulls Wayland on Android (blockers 2 and 3 below);
+and the launcher's pages are egui, which needs a window and a wgpu device the app already has but does not yet hand
+to a renderer. The order that works: physics in-process behind the existing pipe protocol's interface, then the
+viewer's wgpu renderer on the app's surface, then the launcher's egui pages on the same surface. Each is a step of
+its own, and none of them is a phone test until it builds.
 
 - `rbr-input` compiles on Android without SDL3 (feature `sdl`, default on for desktop; an Android backend that
   reports no devices until milestone 6).
