@@ -177,6 +177,8 @@ struct Shell {
     game: Option<PathBuf>,
     /// When the overlay was last updated, and how many frames had been presented then.
     hud: Option<(Instant, u32)>,
+    /// What the game's own lists name, once they have been read.
+    lists: Option<game::Lists>,
     /// The log a failure points at.
     log: Option<PathBuf>,
     /// A startup failure is said once, not on every resume that retries.
@@ -418,6 +420,7 @@ impl Shell {
         self.game = Some(folder.clone());
         if report.ready() {
             logging::info(&format!("game files: {} — {}", folder.display(), report.line()));
+            self.read_lists(&folder);
             return;
         }
         logging::error(&format!("game files: {} — {}", folder.display(), report.line()));
@@ -429,6 +432,26 @@ impl Shell {
         let text = ui::game_message(&report.line(), &folder, self.log.as_deref());
         if !ui::show_with_picker(app, &text) {
             logging::error("game files: the dialog could not be shown");
+        }
+    }
+
+    /// Reads the car and stage lists, once: they are the content the menu will offer, and reading them proves the
+    /// phone can parse the game's own files — not just that the files are there.
+    fn read_lists(&mut self, folder: &std::path::Path) {
+        if self.lists.is_some() {
+            return;
+        }
+        match game::lists(folder) {
+            Ok(lists) => {
+                logging::info(&format!(
+                    "game lists: {} (first car: {}, first stage: {})",
+                    lists.line(),
+                    lists.first_car.as_deref().unwrap_or("none"),
+                    lists.first_stage.as_deref().unwrap_or("none")
+                ));
+                self.lists = Some(lists);
+            }
+            Err(e) => logging::error(&format!("game lists: {e}")),
         }
     }
 
@@ -538,7 +561,11 @@ impl Shell {
         self.hud = Some((now, presented));
         let frames = presented.saturating_sub(last_presented);
         let fps = frames as f32 / elapsed.as_secs_f32();
-        let line = perf::hud_text(fps, ui::memory(&app));
+        let mut line = perf::hud_text(fps, ui::memory(&app));
+        if let Some(lists) = &self.lists {
+            line.push_str(" · ");
+            line.push_str(&lists.line());
+        }
         if !ui::overlay(&app, &line) {
             logging::error("overlay: the line could not be shown");
         }

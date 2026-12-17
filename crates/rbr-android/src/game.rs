@@ -81,6 +81,64 @@ fn resolve(folder: &Path, relative: &str) -> Option<PathBuf> {
     Some(path)
 }
 
+/// What the game's own lists name: the content the menu will offer.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Lists {
+    pub cars: usize,
+    pub stages: usize,
+    /// The first car's model file and the first stage's name: the player should see their own content named.
+    pub first_car: Option<String>,
+    pub first_stage: Option<String>,
+}
+
+impl Lists {
+    /// One line for the log and the overlay: `118 cars, 42 stages`.
+    pub fn line(&self) -> String {
+        format!("{} cars, {} stages", self.cars, self.stages)
+    }
+}
+
+/// Reads the car list (`Cars/Cars.ini`) and the stage list (`Maps/Tracks.ini`) of `folder`.
+///
+/// The counts come from the sections the game itself writes — `[CarNN]` and `[MapNN]` — rather than from a strict
+/// parse of every entry, so one damaged car does not hide the rest. A list that cannot be read is an error with the
+/// file's name, because "0 cars" and "no car list" are different problems.
+pub fn lists(folder: &Path) -> Result<Lists, String> {
+    let cars = read_list(folder, "Cars/Cars.ini", "Car")?;
+    let stages = read_list(folder, "Maps/Tracks.ini", "Map")?;
+    Ok(Lists {
+        cars: cars.len(),
+        stages: stages.len(),
+        first_car: cars.first().cloned(),
+        first_stage: stages.first().cloned(),
+    })
+}
+
+/// The names of the `prefix`-numbered sections in `relative`, the first section's name value first.
+fn read_list(folder: &Path, relative: &str, prefix: &str) -> Result<Vec<String>, String> {
+    let path = resolve(folder, relative).ok_or_else(|| format!("{relative} is not there"))?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("{relative}: {e}"))?;
+    let text = String::from_utf8_lossy(&bytes);
+    let sections = rbr_formats::ini::parse(&text).map_err(|e| format!("{relative}: {e:?}"))?;
+    let mut names = Vec::new();
+    for section in &sections {
+        let numbered = section
+            .name
+            .strip_prefix(prefix)
+            .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()));
+        if !numbered {
+            continue;
+        }
+        let name = section
+            .get("StageName")
+            .or_else(|| section.get("TrackName"))
+            .or_else(|| section.get("FileName"))
+            .unwrap_or(&section.name);
+        names.push(name.to_owned());
+    }
+    Ok(names)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,6 +205,36 @@ mod tests {
         assert!(report.ready());
         assert!(report.ngp);
         assert!(report.line().contains("NGP physics: there"), "{}", report.line());
+    }
+
+    #[test]
+    fn the_lists_count_the_games_own_sections() {
+        let folder = full("lists");
+        write(&folder, "Cars/Cars.ini");
+        std::fs::write(
+            folder.join("Cars/Cars.ini"),
+            "[Car01]\nFileName = impreza.sgc\n\n[Car02]\nFileName = focus.sgc\n",
+        )
+        .expect("a car list");
+        std::fs::write(
+            folder.join("Maps/Tracks.ini"),
+            "[Map54]\nStageName = SS1\nTrackName = Maps\\track-54\n\n[Map55]\nStageName = SS2\n",
+        )
+        .expect("a stage list");
+        let lists = lists(&folder).expect("both lists read");
+        assert_eq!(lists.cars, 2);
+        assert_eq!(lists.stages, 2);
+        assert_eq!(lists.first_car.as_deref(), Some("impreza.sgc"));
+        assert_eq!(lists.first_stage.as_deref(), Some("SS1"));
+        assert_eq!(lists.line(), "2 cars, 2 stages");
+    }
+
+    #[test]
+    fn a_missing_list_names_the_file() {
+        let folder = full("no-cars");
+        std::fs::remove_file(folder.join("Cars/Cars.ini")).expect("removed");
+        let error = lists(&folder).expect_err("no car list");
+        assert!(error.contains("Cars/Cars.ini"), "{error}");
     }
 
     #[test]

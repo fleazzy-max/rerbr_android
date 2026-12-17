@@ -12,6 +12,11 @@ path = "src/lib.rs"
 crate-type = ["cdylib", "rlib"]
 
 # Android only: off Android this crate is empty, so the workspace, its tests and clippy build unchanged.
+# The game's own formats, on every target: the car and stage lists are INI files this workspace crate already reads,
+# and the host tests read them too.
+[dependencies]
+rbr-formats = { path = "../rbr-formats" }
+
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }
 libc = "0.2"
