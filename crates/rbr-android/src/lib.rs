@@ -4,13 +4,15 @@
 //! [`android_main`], and winit runs the same event loop the desktop programs use. The screen the app draws is ours
 //! (`app`); what a crash leaves behind is `logging`, `crash` and the line builder in `diag`; where a phone can read
 //! it is `paths`. How fast it draws is `perf`, what the thumbs
-//! ask for is `touch`, and how much it asks of the phone is `quality`.
+//! ask for is `touch`, and how much it asks of the phone is `quality`. Whether a folder holds the game is `game`.
 //!
 //! The crate is Android only: off Android it compiles to nothing but the two modules the host tests cover, so the
 //! workspace's desktop builds, tests and clippy runs are untouched.
 
 #[cfg(any(target_os = "android", test))]
 mod diag;
+#[cfg(any(target_os = "android", test))]
+mod game;
 #[cfg(any(target_os = "android", test))]
 mod paths;
 #[cfg(any(target_os = "android", test))]

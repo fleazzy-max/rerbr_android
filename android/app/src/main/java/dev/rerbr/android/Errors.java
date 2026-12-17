@@ -25,6 +25,20 @@ public final class Errors {
                 .show());
     }
 
+    /**
+     * Shows the message with a button that opens the folder chooser: the app is up, the game files are not, and the
+     * player is the one who knows where they put them.
+     */
+    public static void showWithPicker(final Activity activity, final String text) {
+        activity.runOnUiThread(() -> new AlertDialog.Builder(activity, THEME)
+                .setTitle("ReRBR needs the game files")
+                .setMessage(text)
+                .setCancelable(false)
+                .setPositiveButton("Choose folder", (dialog, which) -> Picker.chooseOrAsk(activity))
+                .setNegativeButton("Close", (dialog, which) -> activity.finish())
+                .show());
+    }
+
     /** Shows the message and blocks the calling thread until Close is tapped. */
     public static void showAndWait(final Activity activity, final String text) throws InterruptedException {
         final CountDownLatch closed = new CountDownLatch(1);

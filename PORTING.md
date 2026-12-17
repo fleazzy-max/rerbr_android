@@ -33,6 +33,57 @@ Rules for this port (from the requester, kept here so they survive sessions):
 - Game files are never committed. `original/` stays gitignored, the APK holds no game data.
 - Small commits; this file is updated after each one.
 
+## The game files: what they are, and where they go
+
+ReRBR does not ship the game: it reads an **installed Richard Burns Rally folder** in place. The launcher says this
+exactly (`crates/rbr-launcher/src/install.rs`): the folder's top level holds the retail `Root\` layout — `Cars/`,
+`Maps/`, `misc.rbz`, `audio.dat`, `RichardBurnsRally.ini` — and, if the folder has NGP, `physics.rbz` beside them.
+
+### What the app checks before it says anything else
+
+`crates/rbr-android/src/game.rs`, the same list the launcher's disc import uses to recognise the retail disc:
+
+| Needed | Why |
+| --- | --- |
+| `misc.rbz` | the shared tables; nothing opens without it |
+| `audio.dat` | the sounds, the co-driver included |
+| `Cars/Cars.ini` | the car list |
+| `Maps/Tracks.ini` | the stage list |
+| `Cars/` | the car folders the list names |
+| `Maps/` | the stage folders the list names |
+| `physics.rbz` | optional: NGP's physics. Without it the game runs retail physics |
+
+Case does not matter (`Cars/cars.ini` passes): a folder copied from Windows keeps that case. A folder that has the
+four files and the two folders is "ready"; anything else is named, missing part by missing part, in the log and on
+screen.
+
+### Where to put it on the phone — two ways, in order of least trouble
+
+1. **No permission, no dialogs: `Android/media/dev.rerbr.android/rbr/`.** The app reads this folder with no permission
+   at all, and a file manager can write to it (unlike `Android/data/…`, which Android 11+ hides from file managers).
+   Copy the game folder's *contents* there, so that `…/rbr/Cars/` and `…/rbr/Maps/` exist. This is the folder the app
+   looks in first.
+2. **Anywhere else** (`Download/RBR`, an SD card, …): tap **Choose folder** on the app's dialog and pick it. The first
+   tap asks for *All files access* (the app declares `MANAGE_EXTERNAL_STORAGE`); the second opens the system's folder
+   chooser. The path is checked, and only a folder that passes is written to `settings.txt` as `game = <path>`.
+
+The retail install is roughly 1.5–2 GB; the launcher's own importer keeps 3 GiB free while it writes. A phone with
+8 GB free has room; 4 GB is tight.
+
+### The disc image
+
+The desktop launcher can read the **retail DVD image** (`RBR.iso`) without mounting it and copy out only what ReRBR
+uses (`crates/rbr-launcher/src/sources/import.rs`, `rbr_formats::iso9660` + `installshield`), laid out as an installed
+game. That importer is pure Rust with no platform calls, so it can run on the phone — but it is **not wired to the
+Android app yet**: today the phone needs the extracted folder, not the image. A CD-ROM set is refused by the importer
+(it splits the cabinets over discs); the single-layer DVD is the one it reads.
+
+### What is in the app today
+
+The app checks the folder at every start and on every return from the picker, writes the choice to
+`settings.txt`, and says — in the log and in a dialog with a **Choose folder** button — exactly which parts are
+missing. It does not open a menu or a stage yet: that is the next milestone.
+
 ## What ReRBR is made of (the parts that matter here)
 
 Three programs, and the launcher starts the other two **as child processes** (`crates/rbr-launcher/src/main.rs:3`):
@@ -336,3 +387,4 @@ What to check after installing `app-arm64-v8a-debug.apk`, and the line in `logs/
 | 6. If it fails instead | a dialog: what failed, why, and the log path | `startup: …` and the same reason |
 
 A black screen, a close with no dialog, or a `startup:` line that the screen never showed are all failures worth a log.
+| 2026-12-16 | The game files are found and checked: `game.rs` looks for the retail `Root\` layout (`misc.rbz`, `audio.dat`, `Cars/Cars.ini`, `Maps/Tracks.ini`, `Cars/`, `Maps/`) ignoring case, reports NGP's `physics.rbz` separately, and `app.rs` runs the check at every start and resume, naming each missing part in the log and in a dialog with a Choose folder button. The picker is the system's own folder chooser (`Picker.java`), turned into a path (`primary:Games/RBR` → `/storage/emulated/0/Games/RBR`) and left in `picked_folder.txt` for the native side, which checks it and only then writes `game = <path>` to `settings.txt` (`settings::set` keeps every other line). All-files access is asked for on the first tap (API 30+), and `READ_EXTERNAL_STORAGE` is declared for API 24–29. The default folder is `Android/media/dev.rerbr.android/rbr`, which needs no permission at all | host: 6 checks on the folder (full, empty, one missing, Windows case, NGP present, a file where a folder should be) and 3 on the settings writer, 47 in total; `clippy -D warnings` clean for host and `aarch64-linux-android`. On the A04e: **not yet run** |

@@ -16,6 +16,11 @@ pub fn show(app: &AndroidApp, text: &str) -> bool {
     call(app, "show", text)
 }
 
+/// Shows `text` with a Choose folder button that opens the system's folder chooser; Close finishes the activity.
+pub fn show_with_picker(app: &AndroidApp, text: &str) -> bool {
+    call(app, "showWithPicker", text)
+}
+
 /// Shows `text` and blocks until Close is tapped: for a failure with no event loop left to keep the app alive.
 pub fn show_and_wait(app: &AndroidApp, text: &str) -> bool {
     call(app, "showAndWait", text)
@@ -37,6 +42,20 @@ fn call(app: &AndroidApp, method: &str, text: &str) -> bool {
     let text: jni::objects::JObject = text.into();
     let args = [jni::objects::JValue::Object(&activity), jni::objects::JValue::Object(&text)];
     env.call_static_method(CLASS, method, SHOW, &args).is_ok()
+}
+
+/// The message the missing game files put on the screen: what is missing, the folder looked at, and the log.
+pub fn game_message(missing: &str, folder: &std::path::Path, log: Option<&std::path::Path>) -> String {
+    let mut text = format!(
+        "Put the installed game (the folder holding Cars and Maps) on the phone, then tap Choose folder.\n\n\
+         Looked in:\n{}\n\n{missing}\n\n\
+         A folder outside the app's own needs All files access, which Choose folder asks for first.",
+        folder.display()
+    );
+    if let Some(log) = log {
+        text.push_str(&format!("\n\nThe log is at:\n{}", log.display()));
+    }
+    text
 }
 
 /// The message a failure puts on the screen: what failed, why, and where the log is.

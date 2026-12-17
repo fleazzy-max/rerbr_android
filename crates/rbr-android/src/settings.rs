@@ -10,6 +10,7 @@ pub const TEMPLATE: &str = "\
 # ReRBR settings. Uncomment a line, edit it, then restart the app.
 
 # quality = low       low, medium or high; without it the level comes from the GPU
+# game = /storage/emulated/0/Games/Richard Burns Rally    the folder holding Cars/ and Maps/
 # crash_test = 1      raises SIGSEGV two seconds after the first frame, to check the crash log
 ";
 
@@ -24,6 +25,24 @@ pub fn value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 /// Whether `key` is on: `1`, `true`, `yes` or `on`.
 pub fn flag(text: &str, key: &str) -> bool {
     value(text, key).is_some_and(|value| matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+}
+
+/// `text` with `key` set to `value`: its line replaced, or the line added at the end.
+///
+/// Comments and every other line are kept as they are, so a file the player edited by hand stays readable.
+pub fn set(text: &str, key: &str, value: &str) -> String {
+    let line = format!("{key} = {value}");
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    match lines
+        .iter()
+        .position(|existing| existing.split_once('=').is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case(key)))
+    {
+        Some(index) => lines[index] = line,
+        None => lines.push(line),
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
 }
 
 #[cfg(test)]
@@ -43,6 +62,29 @@ mod tests {
     fn the_template_sets_nothing() {
         assert_eq!(value(TEMPLATE, "quality"), None);
         assert!(!flag(TEMPLATE, "crash_test"), "a commented line is not a setting");
+    }
+
+    #[test]
+    fn setting_a_key_replaces_its_line_and_keeps_the_rest() {
+        let text = "# a comment\nquality = low\ngame = /old\n";
+        let out = set(text, "game", "/new");
+        assert_eq!(out, "# a comment\nquality = low\ngame = /new\n");
+        assert_eq!(value(&out, "quality"), Some("low"), "the other settings survive");
+        assert!(out.contains("# a comment"), "comments survive");
+    }
+
+    #[test]
+    fn setting_a_key_adds_the_line_when_it_is_not_there() {
+        let out = set("# ReRBR settings.\n", "game", "/storage/emulated/0/RBR");
+        assert_eq!(value(&out, "game"), Some("/storage/emulated/0/RBR"));
+        assert!(out.starts_with("# ReRBR settings."), "the header stays first");
+        assert!(out.ends_with('\n'), "a text file ends with a newline");
+    }
+
+    #[test]
+    fn setting_a_key_matches_its_case() {
+        let out = set("GAME = /old\n", "game", "/new");
+        assert_eq!(out, "game = /new\n", "the line is rewritten in the app's spelling");
     }
 
     #[test]

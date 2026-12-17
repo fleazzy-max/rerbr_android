@@ -17,7 +17,10 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::platform::android::EventLoopBuilderExtAndroid;
 use winit::window::{Window, WindowId};
 
-use crate::{crash, logging, paths, perf, quality, settings, touch, ui};
+use crate::{crash, game, logging, paths, perf, quality, settings, touch, ui};
+
+/// The file the folder picker leaves the chosen path in (`Picker.RESULT` in `RerbrActivity`'s package).
+const PICKED: &str = "picked_folder.txt";
 
 /// The colour the screen clears to when nothing is touched (a dark red, so that a black screen is never mistaken for
 /// a frame).
@@ -77,8 +80,13 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
             end_process("the event loop could not be made");
         }
     };
-    let mut shell =
-        Shell { app: Some(app), log, settings: settings_paths(&data, shared_logs.as_deref()), ..Shell::default() };
+    let mut shell = Shell {
+        app: Some(app),
+        log,
+        data: data.clone(),
+        settings: settings_paths(&data, shared_logs.as_deref()),
+        ..Shell::default()
+    };
     if let Err(e) = event_loop.run_app(&mut shell) {
         logging::error(&format!("event loop: {e}"));
     }
@@ -158,8 +166,12 @@ struct Shell {
     shown: touch::Controls,
     /// The places a `settings.txt` may be, best first: the folder a file manager can reach, then the app's own.
     settings: Vec<PathBuf>,
-    /// The activity, for the one thing that must be said without a GPU.
+    /// The activity, for the things that must be said without a GPU.
     app: Option<android_activity::AndroidApp>,
+    /// The app's own folder, where the folder picker leaves its answer (`Picker.RESULT`).
+    data: PathBuf,
+    /// The folder the game files are read from, once one is known.
+    game: Option<PathBuf>,
     /// The log a failure points at.
     log: Option<PathBuf>,
     /// A startup failure is said once, not on every resume that retries.
@@ -187,6 +199,8 @@ struct Gpu {
 
 impl ApplicationHandler for Shell {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        // A folder chosen while the app was away is applied first: it is cheap, and it is what the dialog asked for.
+        self.take_picked();
         if self.window.is_some() {
             return;
         }
@@ -197,6 +211,7 @@ impl ApplicationHandler for Shell {
             Ok(Ok(())) => {
                 logging::info("window and surface ready");
                 self.error_shown = false;
+                self.report_game();
             }
             Ok(Err(e)) => self.failed(event_loop, "The window and the GPU could not be made", &e),
             Err(_) => self.failed(event_loop, "The app failed while making the window", "the backtrace is in the log"),
@@ -273,7 +288,7 @@ impl Shell {
             .find(wgpu::TextureFormat::is_srgb)
             .or_else(|| capabilities.formats.first().copied())
             .ok_or("the surface has no formats")?;
-        let settings = self.settings.iter().find_map(|path| std::fs::read_to_string(path).ok());
+        let settings = self.settings_text();
         let from_file = settings.as_deref().and_then(quality::parse_settings);
         let crash_test = settings.as_deref().is_some_and(|text| settings::flag(text, "crash_test"));
         if settings.is_none() {
@@ -340,6 +355,76 @@ impl Shell {
         });
         self.redraw();
         Ok(())
+    }
+
+    /// The folder the picker left behind, if any: checked before it is kept, so a wrong folder is named rather than
+    /// half-used. The file is removed either way, so a choice is applied once.
+    fn take_picked(&mut self) {
+        let Ok(text) = std::fs::read_to_string(self.data.join(PICKED)) else { return };
+        let _ = std::fs::remove_file(self.data.join(PICKED));
+        let path = text.trim();
+        if path.is_empty() {
+            logging::error("picker: no folder chosen (or it has no path the app can read)");
+            return;
+        }
+        let folder = PathBuf::from(path);
+        let report = game::check(&folder);
+        if report.ready() {
+            logging::info(&format!("picker: {} — {}", folder.display(), report.line()));
+            self.save_game(&folder);
+        } else {
+            logging::error(&format!("picker: {} is not the game — {}", folder.display(), report.line()));
+        }
+        self.game = Some(folder);
+        // The report below says what is missing, if anything.
+        self.error_shown = false;
+    }
+
+    /// Writes `game = <folder>` into the settings file a file manager can reach, keeping every other line.
+    fn save_game(&self, folder: &std::path::Path) {
+        let Some(path) = self.settings.first() else { return };
+        let text = std::fs::read_to_string(path).unwrap_or_else(|_| settings::TEMPLATE.to_owned());
+        let text = settings::set(&text, "game", &folder.display().to_string());
+        match std::fs::write(path, text) {
+            Ok(()) => logging::info(&format!("settings: game = {} in {}", folder.display(), path.display())),
+            Err(e) => logging::error(&format!("settings: {}: {e}", path.display())),
+        }
+    }
+
+    /// The first `settings.txt` that reads, best first.
+    fn settings_text(&self) -> Option<String> {
+        self.settings.iter().find_map(|path| std::fs::read_to_string(path).ok())
+    }
+
+    /// The folder the game files are read from: `game` in `settings.txt`, else the `rbr` folder beside the settings
+    /// file — `Android/media/dev.rerbr.android/rbr`, which no permission is needed to read.
+    fn game_folder(&self) -> Option<PathBuf> {
+        let chosen = self.settings_text().and_then(|text| settings::value(&text, "game").map(PathBuf::from));
+        chosen.or_else(|| self.settings.first()?.parent().map(|dir| dir.join("rbr")))
+    }
+
+    /// Says whether the game files are there, and asks for the folder when they are not: once per resume.
+    fn report_game(&mut self) {
+        let Some(folder) = self.game.clone().or_else(|| self.game_folder()) else {
+            logging::error("game files: no folder to look in");
+            return;
+        };
+        let report = game::check(&folder);
+        self.game = Some(folder.clone());
+        if report.ready() {
+            logging::info(&format!("game files: {} — {}", folder.display(), report.line()));
+            return;
+        }
+        logging::error(&format!("game files: {} — {}", folder.display(), report.line()));
+        if self.error_shown {
+            return;
+        }
+        let Some(app) = &self.app else { return };
+        self.error_shown = true;
+        let text = ui::game_message(&report.line(), &folder, self.log.as_deref());
+        if !ui::show_with_picker(app, &text) {
+            logging::error("game files: the dialog could not be shown");
+        }
     }
 
     /// The surface's size follows the window's (the screen's, on Android).

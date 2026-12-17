@@ -11,6 +11,16 @@ import android.app.NativeActivity;
  * loop. Rotation does not come through here: the manifest handles it with configChanges.
  */
 public class RerbrActivity extends NativeActivity {
+    /**
+     * The folder chooser's answer: its path is left for the native side, which checks it on its next resume. The
+     * activity comes back to the foreground afterwards, so the native side is resumed too.
+     */
+    @Override
+    protected void onActivityResult(final int request, final int result, final android.content.Intent data) {
+        super.onActivityResult(request, result, data);
+        Picker.chosen(this, request, result, data);
+    }
+
     @Override
     protected void onDestroy() {
         super.onDestroy();
