@@ -139,6 +139,20 @@ fn read_list(folder: &Path, relative: &str, prefix: &str) -> Result<Vec<String>,
     Ok(names)
 }
 
+/// The one answer the start screen reads: `ok` or `missing`, the detail, and the folder — one per line.
+///
+/// A line-per-field string rather than JSON: it crosses one JNI call and is read by one screen, and a format that
+/// cannot be half-parsed is worth more here than a parser.
+pub fn summary(report: &Report, lists: Option<&Lists>) -> String {
+    let state = if report.ready() { "ok" } else { "missing" };
+    let mut detail = report.line();
+    if let Some(lists) = lists {
+        detail.push_str("; ");
+        detail.push_str(&lists.line());
+    }
+    format!("{state}\n{detail}\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,6 +249,18 @@ mod tests {
         std::fs::remove_file(folder.join("Cars/Cars.ini")).expect("removed");
         let error = lists(&folder).expect_err("no car list");
         assert!(error.contains("Cars/Cars.ini"), "{error}");
+    }
+
+    #[test]
+    fn the_start_screens_answer_says_ok_or_missing() {
+        let ready = Report { missing: Vec::new(), ngp: true };
+        let lists = Lists { cars: 118, stages: 42, first_car: None, first_stage: None };
+        assert_eq!(summary(&ready, Some(&lists)), "ok\nall there, NGP physics: there; 118 cars, 42 stages\n");
+
+        let empty = Report { missing: vec!["misc.rbz".to_owned()], ngp: false };
+        let answer = summary(&empty, None);
+        assert!(answer.starts_with("missing\n"), "{answer}");
+        assert!(answer.contains("misc.rbz"), "{answer}");
     }
 
     #[test]

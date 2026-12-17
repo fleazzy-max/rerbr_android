@@ -30,10 +30,25 @@
         android:label="ReRBR"
         android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
 
+        <!-- The start screen: plain Android views, so it works with no GPU device and no game files. It is what the
+             launcher opens; Play starts the game activity below. -->
+        <activity
+            android:name="dev.rerbr.android.StartActivity"
+            android:exported="true"
+            android:label="ReRBR"
+            android:screenOrientation="landscape"
+            android:theme="@android:style/Theme.Material.NoActionBar">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name="dev.rerbr.android.RerbrActivity"
             android:configChanges="orientation|keyboard|keyboardHidden|navigation|screenSize|screenLayout|smallestScreenSize|uiMode|density|layoutDirection"
-            android:exported="true"
+            android:exported="false"
             android:label="ReRBR"
             android:launchMode="singleTask"
             android:screenOrientation="landscape">
@@ -41,11 +56,6 @@
             <meta-data
                 android:name="android.app.lib_name"
                 android:value="rbr_android" />
-
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
         </activity>
     </application>
 </manifest>

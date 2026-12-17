@@ -6,6 +6,8 @@
 use android_activity::AndroidApp;
 
 /// The Java class, and the signature both of its methods take.
+///
+/// The class is looked up through the activity's loader, never with `FindClass`: see [`class`].
 const CLASS: &str = "dev/rerbr/android/Errors";
 const SHOW: &str = "(Landroid/app/Activity;Ljava/lang/String;)V";
 
@@ -26,6 +28,26 @@ pub fn show_and_wait(app: &AndroidApp, text: &str) -> bool {
     call(app, "showAndWait", text)
 }
 
+/// A class of the app, found through the activity's class loader.
+///
+/// `FindClass` on a thread the native side attached searches the **system** class loader, which cannot see the app's
+/// own classes: that is the `FindClass` failure to fix here. The activity's loader can see them, and it works from any
+/// thread.
+fn class<'a>(
+    env: &mut jni::JNIEnv<'a>,
+    activity: &jni::objects::JObject<'a>,
+    name: &str,
+) -> Option<jni::objects::JClass<'a>> {
+    let loader = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[]).ok()?.l().ok()?;
+    let name = env.new_string(name).ok()?;
+    let found = env
+        .call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[(&name).into()])
+        .ok()?
+        .l()
+        .ok()?;
+    Some(jni::objects::JClass::from(found))
+}
+
 fn call(app: &AndroidApp, method: &str, text: &str) -> bool {
     // SAFETY: android-activity owns the VM and the activity for as long as `app` is alive, and the activity reference
     // is one it lent us: it is read here and never deleted.
@@ -36,12 +58,15 @@ fn call(app: &AndroidApp, method: &str, text: &str) -> bool {
         return false;
     };
     let activity = unsafe { jni::objects::JObject::from_raw(app.activity_as_ptr().cast()) };
+    let Some(class) = class(&mut env, &activity, CLASS) else {
+        return false;
+    };
     let Ok(text) = env.new_string(text) else {
         return false;
     };
     let text: jni::objects::JObject = text.into();
     let args = [jni::objects::JValue::Object(&activity), jni::objects::JValue::Object(&text)];
-    env.call_static_method(CLASS, method, SHOW, &args).is_ok()
+    env.call_static_method(&class, method, SHOW, &args).is_ok()
 }
 
 /// Sets the frame-rate and memory line over the surface (`dev.rerbr.android.Overlay`).
@@ -53,12 +78,15 @@ pub fn overlay(app: &AndroidApp, text: &str) -> bool {
         return false;
     };
     let activity = unsafe { jni::objects::JObject::from_raw(app.activity_as_ptr().cast()) };
+    let Some(class) = class(&mut env, &activity, "dev/rerbr/android/Overlay") else {
+        return false;
+    };
     let Ok(text) = env.new_string(text) else {
         return false;
     };
     let text: jni::objects::JObject = text.into();
     let args = [jni::objects::JValue::Object(&activity), jni::objects::JValue::Object(&text)];
-    env.call_static_method("dev/rerbr/android/Overlay", "show", SHOW, &args).is_ok()
+    env.call_static_method(&class, "show", SHOW, &args).is_ok()
 }
 
 /// The process's proportional set size in bytes (`Overlay.memory`); 0 when the phone does not say.
@@ -69,7 +97,11 @@ pub fn memory(app: &AndroidApp) -> u64 {
     let Ok(mut env) = vm.attach_current_thread() else {
         return 0;
     };
-    match env.call_static_method("dev/rerbr/android/Overlay", "memory", "()J", &[]) {
+    let activity = unsafe { jni::objects::JObject::from_raw(app.activity_as_ptr().cast()) };
+    let Some(class) = class(&mut env, &activity, "dev/rerbr/android/Overlay") else {
+        return 0;
+    };
+    match env.call_static_method(&class, "memory", "()J", &[]) {
         Ok(value) => value.j().unwrap_or(0).max(0) as u64,
         Err(_) => 0,
     }

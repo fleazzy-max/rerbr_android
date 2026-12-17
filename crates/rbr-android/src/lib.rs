@@ -29,6 +29,8 @@ mod ui;
 #[cfg(target_os = "android")]
 mod app;
 #[cfg(target_os = "android")]
+mod bridge;
+#[cfg(target_os = "android")]
 mod crash;
 #[cfg(target_os = "android")]
 mod logging;
