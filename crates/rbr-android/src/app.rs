@@ -90,8 +90,10 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
         settings: settings_paths(&data, shared_logs.as_deref()),
         ..Shell::default()
     };
-    shell.layout =
-        shell.settings_text().map_or_else(touch::Layout::default, |text| touch::Layout::from_settings(&text));
+    let settings_text = shell.settings_text();
+    shell.layout = settings_text.as_deref().map_or_else(touch::Layout::default, touch::Layout::from_settings);
+    shell.hud_on = settings_text.as_deref().is_none_or(|text| !settings::off(text, "hud"));
+    logging::info(&format!("overlay: {}", if shell.hud_on { "on" } else { "off (hud = off)" }));
     if let Err(e) = event_loop.run_app(&mut shell) {
         logging::error(&format!("event loop: {e}"));
     }
@@ -183,6 +185,8 @@ struct Shell {
     lists: Option<game::Lists>,
     /// The touch layout the player set, read from `settings.txt` at startup.
     layout: touch::Layout,
+    /// Whether the frame-rate overlay is wanted (`hud = off` turns it off).
+    hud_on: bool,
     /// The log a failure points at.
     log: Option<PathBuf>,
     /// A startup failure is said once, not on every resume that retries.
@@ -553,6 +557,9 @@ impl Shell {
     ///
     /// The rate is counted between two updates, not averaged over a window, so it answers "what am I getting now".
     fn update_hud(&mut self, now: Instant) {
+        if !self.hud_on {
+            return;
+        }
         let Some(app) = self.app.clone() else { return };
         let Some(presented) = self.gpu.as_ref().map(|gpu| gpu.presented) else { return };
         let Some((last_at, last_presented)) = self.hud else {

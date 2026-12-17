@@ -27,6 +27,11 @@ pub fn flag(text: &str, key: &str) -> bool {
     value(text, key).is_some_and(|value| matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
 }
 
+/// Whether `key` is explicitly off: `0`, `false`, `no` or `off`. A key that is not there is not off.
+pub fn off(text: &str, key: &str) -> bool {
+    value(text, key).is_some_and(|value| matches!(value.to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off"))
+}
+
 /// `text` with `key` set to `value`: its line replaced, or the line added at the end.
 ///
 /// Comments and every other line are kept as they are, so a file the player edited by hand stays readable.
@@ -85,6 +90,14 @@ mod tests {
     fn setting_a_key_matches_its_case() {
         let out = set("GAME = /old\n", "game", "/new");
         assert_eq!(out, "game = /new\n", "the line is rewritten in the app's spelling");
+    }
+
+    #[test]
+    fn reads_off_either_way() {
+        assert!(off("hud = off", "hud"));
+        assert!(off("hud = 0", "hud"));
+        assert!(!off("hud = on", "hud"));
+        assert!(!off("", "hud"), "a missing key leaves the overlay on");
     }
 
     #[test]

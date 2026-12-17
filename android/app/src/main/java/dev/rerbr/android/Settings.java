@@ -64,6 +64,13 @@ final class Settings {
         }
     }
 
+    /** Whether `key` is explicitly off: `0`, `false`, `no` or `off`. A key that is not there is not off. */
+    static boolean off(final File file, final String key) {
+        final String value = get(file, key, "");
+        return value.equalsIgnoreCase("off") || value.equals("0") || value.equalsIgnoreCase("false")
+                || value.equalsIgnoreCase("no");
+    }
+
     static void set(final File file, final String key, final String value) {
         set(file, java.util.Collections.singletonMap(key, value));
     }
