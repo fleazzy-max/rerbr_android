@@ -27,6 +27,7 @@
     <application
         android:allowBackup="false"
         android:hasCode="true"
+        android:icon="@drawable/ic_launcher"
         android:label="ReRBR"
         android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
 
@@ -36,7 +37,7 @@
             android:name="dev.rerbr.android.StartActivity"
             android:exported="true"
             android:label="ReRBR"
-            android:screenOrientation="landscape"
+            android:screenOrientation="portrait"
             android:theme="@android:style/Theme.Material.NoActionBar">
 
             <intent-filter>

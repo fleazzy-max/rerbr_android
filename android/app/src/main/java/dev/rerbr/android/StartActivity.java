@@ -9,11 +9,11 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.StatFs;
 import android.provider.DocumentsContract;
-import android.view.Gravity;
+import android.util.TypedValue;
 import android.view.View;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
@@ -27,14 +27,14 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * The start screen: Play, and the three menus, drawn by Android before the renderer or the game exists.
+ * The start screen: the mark, the name, and the way into everything else.
  *
- * It is a plain activity rather than anything the game draws, because it has to work when the game cannot: no GPU
- * device, no game files, nothing loaded. Play stays disabled until the native check says the files are there.
+ * It is a plain portrait activity rather than anything the game draws, because it has to work when the game cannot: no
+ * GPU device, no game files, nothing loaded. The game itself stays landscape; only these screens are portrait.
  *
- * Game Files installs a folder the player picks into {@code Android/media/dev.rerbr.android/rbr}, which the app reads
- * with no permission at all: the picker's grant covers reading the source, and the destination is the app's own media
- * folder, so nothing on this path asks for All files access.
+ * Start game stays disabled until the native check says the files are there. Change game folder installs a folder the
+ * player picks into {@code Android/media/dev.rerbr.android/rbr}, which the app reads with no permission at all: the
+ * picker's grant covers reading the source, and the destination is the app's own media folder.
  */
 public class StartActivity extends Activity {
     /** The folder inside the app's media directory the game is installed into. */
@@ -42,7 +42,7 @@ public class StartActivity extends Activity {
     private static final int PICK_TREE = 0x1001;
 
     private TextView status;
-    private Button play;
+    private Button start;
     private volatile boolean cancelled;
 
     @Override
@@ -66,41 +66,57 @@ public class StartActivity extends Activity {
     // ---- the screens -------------------------------------------------------------------------------------------
 
     private void main() {
-        final Screen screen = screen();
+        final Theme.Screen screen = Theme.screen(this);
         final LinearLayout column = screen.column;
-        column.addView(title("ReRBR"));
-        column.addView(small("version " + version()));
-        status = small("");
+
+        final ImageView mark = new ImageView(this);
+        mark.setImageResource(R.drawable.ic_launcher);
+        final int size = Theme.dp(this, 96);
+        final LinearLayout.LayoutParams markParams = new LinearLayout.LayoutParams(size, size);
+        markParams.topMargin = Theme.dp(this, 24);
+        mark.setLayoutParams(markParams);
+        column.addView(mark);
+
+        column.addView(Theme.title(this, "ReRBR"));
+
+        final TextView version = Theme.body(this, "version " + version(), true);
+        column.addView(version);
+
+        status = Theme.body(this, "", true);
+        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         column.addView(status);
-        play = button("Play", view -> startActivity(new Intent(this, RerbrActivity.class)));
-        column.addView(play);
-        column.addView(button("Game Files", view -> gameFiles()));
-        column.addView(disabled("Controls — next build"));
-        column.addView(disabled("Saves — next build"));
-        column.addView(button("Close", view -> finish()));
+
+        start = Theme.primary(this, "Start game", view -> startActivity(new Intent(this, RerbrActivity.class)));
+        column.addView(start);
+
+        column.addView(Theme.disabled(this, "Controls — next build"));
+        column.addView(Theme.disabled(this, "Saves and settings — next build"));
+        column.addView(Theme.text(this, "Change game folder", view -> gameFiles()));
+
         setContentView(screen.outer);
         refresh();
     }
 
     private void gameFiles() {
-        final Screen screen = screen();
+        final Theme.Screen screen = Theme.screen(this);
         final LinearLayout column = screen.column;
-        column.addView(title("Game Files"));
-        column.addView(small("Installed in:\n" + gameFolder().getAbsolutePath()));
-        final TextView report = small("");
+        column.addView(Theme.heading(this, "Change game folder"));
+        column.addView(Theme.body(this, gameFolder().getAbsolutePath(), false));
+        final TextView report = Theme.body(this, detail(check()), false);
         column.addView(report);
-        column.addView(button("Choose folder and install", view -> chooseSource()));
-        column.addView(button("Check again", view -> report.setText(detail(check()))));
-        column.addView(button("Delete and reinstall", view -> confirmDelete()));
-        column.addView(small(
+        column.addView(Theme.primary(this, "Choose folder and install", view -> chooseSource()));
+        column.addView(Theme.text(this, "Check again", view -> report.setText(detail(check()))));
+        column.addView(Theme.text(this, "Delete and reinstall", view -> confirmDelete()));
+        column.addView(Theme.body(this,
                 "Disc image (RBR.iso): not implemented yet. The game on the disc is inside InstallShield cabinets, "
-                        + "and the desktop launcher's importer is not in the app. Use an installed folder for now."));
-        column.addView(small(
-                "Installing copies the folder you pick, so no storage permission is needed for it. A folder left in "
-                        + "place elsewhere is read with All files access, which the game asks for when it needs it."));
-        column.addView(button("Back", view -> main()));
+                        + "and the desktop launcher's importer is not in the app. Use an installed folder for now.",
+                false));
+        column.addView(Theme.body(this,
+                "Installing copies the folder you pick, so no storage permission is needed for it. Cancelling a "
+                        + "reinstall keeps the files already installed.",
+                false));
+        column.addView(Theme.text(this, "Back", view -> main()));
         setContentView(screen.outer);
-        report.setText(detail(check()));
     }
 
     // ---- the check ---------------------------------------------------------------------------------------------
@@ -123,18 +139,18 @@ public class StartActivity extends Activity {
         return check.length > 1 ? check[1] : "";
     }
 
-    /** Enables Play only when the files pass, and says what is wrong when they do not. */
+    /** Enables Start game only when the files pass, and says what is wrong when they do not. */
     private void refresh() {
         final String[] check = check();
         final boolean ok = ready(check);
-        if (play != null) {
-            play.setEnabled(ok);
+        if (start != null) {
+            Theme.paint(start, ok);
         }
         if (status != null) {
             status.setText(ok
-                    ? "Game files: " + detail(check)
-                    : "Game files: " + detail(check)
-                            + "\n\nUse Game Files to install them. Play stays off until they pass the check.");
+                    ? "Game files ready: " + detail(check)
+                    : "Game files not ready: " + detail(check)
+                            + "\n\nUse Change game folder. Start game stays off until they pass.");
         }
     }
 
@@ -158,9 +174,12 @@ public class StartActivity extends Activity {
         }
     }
 
-    /** Copies the picked tree into the app's folder, saying how much, how far, and how much room is left. */
+    /**
+     * Copies the picked tree in beside the installed one, then swaps: a cancel leaves the old install untouched.
+     */
     private void install(final Uri tree) {
         final File target = gameFolder();
+        final File staging = new File(target.getParentFile(), GAME + ".new");
         final String gameRoot = findGameRoot(tree, DocumentsContract.getTreeDocumentId(tree));
         if (gameRoot == null) {
             say("Not the game folder",
@@ -188,15 +207,23 @@ public class StartActivity extends Activity {
         new Thread(() -> {
             String failure = null;
             try {
-                deleteTree(target);
-                if (!target.isDirectory() && !target.mkdirs()) {
-                    throw new IOException("could not make " + target);
+                deleteTree(staging);
+                if (!staging.isDirectory() && !staging.mkdirs()) {
+                    throw new IOException("could not make " + staging);
                 }
-                copy(tree, gameRoot, target, total, new long[] {0}, progress);
+                copy(tree, gameRoot, staging, total, new long[] {0}, progress);
+                deleteTree(target);
+                if (!staging.renameTo(target)) {
+                    throw new IOException("could not move the new files into place");
+                }
             } catch (Cancelled e) {
                 failure = "cancelled";
             } catch (Exception e) {
                 failure = String.valueOf(e);
+            } finally {
+                if (failure != null) {
+                    deleteTree(staging);
+                }
             }
             final String outcome = failure;
             runOnUiThread(() -> {
@@ -209,9 +236,9 @@ public class StartActivity extends Activity {
                             ready(check) ? detail(check)
                                     : detail(check) + "\n\nThat usually means the folder picked was not the game's.");
                 } else if ("cancelled".equals(outcome)) {
-                    say("Cancelled", "Nothing was kept. Install again when you are ready.");
+                    say("Cancelled", "The files already installed were kept. Nothing changed.");
                 } else {
-                    say("Install failed", outcome);
+                    say("Install failed", outcome + "\n\nThe files already installed were kept.");
                 }
             });
         }).start();
@@ -423,7 +450,7 @@ public class StartActivity extends Activity {
         }
     }
 
-    /** Thrown when the player taps Cancel; nothing is kept. */
+    /** Thrown when the player taps Cancel; the old install is kept. */
     private static final class Cancelled extends IOException {
         Cancelled() {
             super("cancelled");
@@ -437,67 +464,6 @@ public class StartActivity extends Activity {
         } catch (Throwable e) {
             return "unknown";
         }
-    }
-
-    // ---- small widgets -----------------------------------------------------------------------------------------
-
-    /** A screen: the column the widgets go in, and the scrolling layout that shows it. */
-    private static final class Screen {
-        final LinearLayout outer;
-        final LinearLayout column;
-
-        Screen(final LinearLayout outer, final LinearLayout column) {
-            this.outer = outer;
-            this.column = column;
-        }
-    }
-
-    private Screen screen() {
-        final LinearLayout column = new LinearLayout(this);
-        column.setOrientation(LinearLayout.VERTICAL);
-        column.setPadding(48, 32, 48, 32);
-        final ScrollView scroll = new ScrollView(this);
-        scroll.addView(column);
-        final LinearLayout outer = new LinearLayout(this);
-        outer.setOrientation(LinearLayout.VERTICAL);
-        outer.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-        return new Screen(outer, column);
-    }
-
-    private TextView title(final String text) {
-        final TextView view = new TextView(this);
-        view.setText(text);
-        view.setTextSize(32f);
-        view.setPadding(0, 0, 0, 16);
-        return view;
-    }
-
-    private TextView small(final String text) {
-        final TextView view = new TextView(this);
-        view.setText(text);
-        view.setTextSize(16f);
-        view.setPadding(0, 8, 0, 16);
-        return view;
-    }
-
-    private Button button(final String text, final View.OnClickListener click) {
-        final Button button = new Button(this);
-        button.setText(text);
-        button.setAllCaps(false);
-        button.setOnClickListener(click);
-        final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.gravity = Gravity.START;
-        params.setMargins(0, 8, 0, 8);
-        button.setLayoutParams(params);
-        return button;
-    }
-
-    /** A button that says what it does not do yet, rather than pretending. */
-    private Button disabled(final String text) {
-        final Button button = button(text, null);
-        button.setEnabled(false);
-        return button;
     }
 
     private void say(final String title, final String text) {
