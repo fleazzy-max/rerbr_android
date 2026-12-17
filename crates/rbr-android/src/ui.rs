@@ -44,6 +44,37 @@ fn call(app: &AndroidApp, method: &str, text: &str) -> bool {
     env.call_static_method(CLASS, method, SHOW, &args).is_ok()
 }
 
+/// Sets the frame-rate and memory line over the surface (`dev.rerbr.android.Overlay`).
+pub fn overlay(app: &AndroidApp, text: &str) -> bool {
+    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }) else {
+        return false;
+    };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return false;
+    };
+    let activity = unsafe { jni::objects::JObject::from_raw(app.activity_as_ptr().cast()) };
+    let Ok(text) = env.new_string(text) else {
+        return false;
+    };
+    let text: jni::objects::JObject = text.into();
+    let args = [jni::objects::JValue::Object(&activity), jni::objects::JValue::Object(&text)];
+    env.call_static_method("dev/rerbr/android/Overlay", "show", SHOW, &args).is_ok()
+}
+
+/// The process's proportional set size in bytes (`Overlay.memory`); 0 when the phone does not say.
+pub fn memory(app: &AndroidApp) -> u64 {
+    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }) else {
+        return 0;
+    };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return 0;
+    };
+    match env.call_static_method("dev/rerbr/android/Overlay", "memory", "()J", &[]) {
+        Ok(value) => value.j().unwrap_or(0).max(0) as u64,
+        Err(_) => 0,
+    }
+}
+
 /// The message the missing game files put on the screen: what is missing, the folder looked at, and the log.
 pub fn game_message(missing: &str, folder: &std::path::Path, log: Option<&std::path::Path>) -> String {
     let mut text = format!(

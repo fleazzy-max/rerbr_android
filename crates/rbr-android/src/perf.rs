@@ -45,6 +45,18 @@ impl FrameTimes {
     }
 }
 
+/// The line the overlay shows: the frame rate and the memory, on one row.
+///
+/// `bytes` is the process's proportional set size; 0 means the phone did not say, and the figure is left out rather
+/// than shown as a false zero.
+pub fn hud_text(fps: f32, bytes: u64) -> String {
+    if bytes == 0 {
+        format!("fps {fps:.0}")
+    } else {
+        format!("fps {fps:.0} · {} MB", bytes / (1 << 20))
+    }
+}
+
 /// One window's frame rate: what the log says, and what the quality governor reads.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Summary {
@@ -72,6 +84,12 @@ mod tests {
             at += each;
         }
         (at, times)
+    }
+
+    #[test]
+    fn the_overlay_line_has_the_rate_and_the_memory() {
+        assert_eq!(hud_text(29.7, 512 << 20), "fps 30 · 512 MB");
+        assert_eq!(hud_text(60.0, 0), "fps 60", "no figure rather than a false zero");
     }
 
     #[test]

@@ -149,6 +149,8 @@ jobs:
             "$aapt2" dump badging "$apk" | grep -E "package:|launchable-activity|native-code"
             # 0x18 is 24: the lowest API this is built for, read from the binary manifest rather than the badging line.
             "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" | grep -E "minSdkVersion|targetSdkVersion"
+            # The folder picker reads a folder the player chose, which needs this on Android 11 and later.
+            "$aapt2" dump badging "$apk" | grep -E "uses-permission" || echo "(no permissions)"
           done
 
       - uses: actions/upload-artifact@v4

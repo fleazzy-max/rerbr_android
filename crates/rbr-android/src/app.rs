@@ -19,6 +19,9 @@ use winit::window::{Window, WindowId};
 
 use crate::{crash, game, logging, paths, perf, quality, settings, touch, ui};
 
+/// How often the frame rate and the memory on the overlay are refreshed.
+const HUD_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// The file the folder picker leaves the chosen path in (`Picker.RESULT` in `RerbrActivity`'s package).
 const PICKED: &str = "picked_folder.txt";
 
@@ -172,6 +175,8 @@ struct Shell {
     data: PathBuf,
     /// The folder the game files are read from, once one is known.
     game: Option<PathBuf>,
+    /// When the overlay was last updated, and how many frames had been presented then.
+    hud: Option<(Instant, u32)>,
     /// The log a failure points at.
     log: Option<PathBuf>,
     /// A startup failure is said once, not on every resume that retries.
@@ -512,6 +517,30 @@ impl Shell {
         window.request_redraw();
         if let Some(next) = next {
             self.apply_quality(next);
+        }
+        self.update_hud(now);
+    }
+
+    /// The numbers on the overlay, once a second: the rate the screen is getting and the memory the process holds.
+    ///
+    /// The rate is counted between two updates, not averaged over a window, so it answers "what am I getting now".
+    fn update_hud(&mut self, now: Instant) {
+        let Some(app) = self.app.clone() else { return };
+        let Some(presented) = self.gpu.as_ref().map(|gpu| gpu.presented) else { return };
+        let Some((last_at, last_presented)) = self.hud else {
+            self.hud = Some((now, presented));
+            return;
+        };
+        let elapsed = now.saturating_duration_since(last_at);
+        if elapsed < HUD_EVERY {
+            return;
+        }
+        self.hud = Some((now, presented));
+        let frames = presented.saturating_sub(last_presented);
+        let fps = frames as f32 / elapsed.as_secs_f32();
+        let line = perf::hud_text(fps, ui::memory(&app));
+        if !ui::overlay(&app, &line) {
+            logging::error("overlay: the line could not be shown");
         }
     }
 
