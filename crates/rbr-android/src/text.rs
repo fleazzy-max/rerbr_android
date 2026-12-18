@@ -132,9 +132,10 @@ mod tests {
     #[test]
     fn the_pixels_stay_inside_the_screen_for_a_long_line() {
         let line = "physics 100 hz - 1234.5 s simulated - body 0.00 m - no stage yet";
-        let pixels = pixels(line, -0.98, -0.95, 0.018, 0.03);
-        assert!(pixels.iter().all(|pixel| pixel.x > -1.0 && pixel.x < 1.0), "x stays on screen");
-        assert!(pixels.iter().all(|pixel| pixel.y > -1.0 && pixel.y < 1.0), "y stays on screen");
+        let (left, bottom, scale_x, scale_y) = crate::render::text_layout(1600.0, 720.0, line.chars().count());
+        let pixels = pixels(line, left, bottom, scale_x, scale_y);
+        assert!(pixels.iter().all(|pixel| pixel.x >= -1.0 && pixel.x + pixel.size_x <= 1.0), "x stays on screen");
+        assert!(pixels.iter().all(|pixel| pixel.y >= -1.0 && pixel.y + pixel.size_y <= 1.0), "y stays on screen");
     }
 
     #[test]

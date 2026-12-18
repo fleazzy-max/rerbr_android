@@ -23,11 +23,19 @@ pub fn draw_distance(level: quality::Quality) -> f32 {
 /// A glyph pixel must come out square on the screen. NDC spans the same two units across and down, so on a 16:9 screen
 /// one NDC unit is 1.78 times as many pixels across as down; x is scaled by `height / width` to cancel that. The line
 /// is 24 pixels tall whatever the surface is, which is readable on a 720-wide phone and does not grow with the screen.
-pub fn text_layout(width: f32, height: f32) -> (f32, f32, f32, f32) {
+pub fn text_layout(width: f32, height: f32, characters: usize) -> (f32, f32, f32, f32) {
     let (width, height) = (width.max(1.0), height.max(1.0));
-    let scale_y = (24.0 / (height / 2.0)).max(0.004);
-    let scale_x = scale_y * (height / width);
     let margin = 12.0;
+    // A glyph is four pixels wide with its gap and five tall, so a line of `characters` is `4 * characters` pixels
+    // across at a pixel size of one. The pixel size is the smaller of "16 pixels tall" and "the line fits the width":
+    // a long line shrinks rather than running off the screen, which is what it did before this.
+    let by_height = 16.0;
+    let by_width = if characters == 0 { by_height } else { (width - 2.0 * margin) / (4.0 * characters as f32) };
+    let pixel = by_height.min(by_width).max(1.0);
+    // A pixel must be square on the screen: NDC spans the same two units both ways, so the two scales differ by the
+    // aspect ratio. `scale_x * width == scale_y * height == 2 * pixel`.
+    let scale_y = 2.0 * pixel / height;
+    let scale_x = 2.0 * pixel / width;
     (-1.0 + 2.0 * margin / width, -1.0 + 2.0 * margin / height, scale_x, scale_y)
 }
 
@@ -337,7 +345,8 @@ impl Scene {
     pub fn set_status(&mut self, queue: &wgpu::Queue, text: &str) {
         // A glyph pixel must be square on the screen, and NDC is not square: the height spans the same 2 units as the
         // width over fewer pixels, so x is scaled by height/width. 24 pixels of text is readable on a 720-wide phone.
-        let (left, bottom, scale_x, scale_y) = text_layout(self.width as f32, self.height as f32);
+        let (left, bottom, scale_x, scale_y) =
+            text_layout(self.width as f32, self.height as f32, text.chars().count());
         let pixels = crate::text::pixels(text, left, bottom, scale_x, scale_y);
         let mut vertices = Vec::with_capacity(pixels.len() * 6);
         for pixel in pixels {
@@ -550,8 +559,9 @@ mod tests {
         let projection = perspective(60f32.to_radians(), 1.0, 0.1, 1.0);
         let view = look_at([0.0, 0.0, 5.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         let view_proj = multiply(projection, view);
+        // The origin is the fourth column of the matrix, so its clip z and w are that column's z and w.
         let w = view_proj[3][3];
-        let z = view_proj[2][3];
+        let z = view_proj[3][2];
         assert!(z > w, "five metres away is past a one-metre far plane");
     }
 
@@ -591,10 +601,15 @@ mod tests {
     fn the_text_pixels_come_out_square_on_the_screen() {
         // On a 16:9 screen a square glyph pixel must be 1.78 times as wide in NDC as it is tall, because NDC is not
         // square: this is the check that the line does not look squashed.
-        let (left, bottom, scale_x, scale_y) = text_layout(1600.0, 720.0);
+        let line = "physics 100 hz - 1234.5 s simulated - body 0.00 m - no stage yet";
+        let characters = line.chars().count();
+        let (left, bottom, scale_x, scale_y) = text_layout(1600.0, 720.0, characters);
         assert!((scale_x * 1600.0 - scale_y * 720.0).abs() < 1e-3, "a pixel is square in screen pixels");
-        assert!(left > -1.0 && bottom > -1.0, "the line is inside the screen");
-        assert!((scale_y * 720.0 / 2.0 - 24.0).abs() < 0.01, "the line is 24 pixels tall");
+        assert!(left > -1.0 && bottom > -1.0, "the line starts inside the screen");
+        // The whole line fits across: four pixels per character, none of them past the right edge.
+        let right = left + 4.0 * characters as f32 * scale_x;
+        assert!(right < 1.0, "the line ends inside the screen: {right}");
+        assert!(scale_y * 720.0 / 2.0 <= 16.0 + 1e-3, "the line is no taller than 16 pixels");
     }
 
     #[test]
