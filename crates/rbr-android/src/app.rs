@@ -56,7 +56,7 @@ fn clear_colour(controls: touch::Controls) -> wgpu::Color {
 pub extern "C" fn android_main(app: android_activity::AndroidApp) {
     let data = app.internal_data_path().unwrap_or_else(std::env::temp_dir);
     let private_logs = data.join("logs");
-    let shared_logs = app.external_data_path().as_deref().and_then(paths::shared_media_dir).map(|dir| dir.join("logs"));
+    let shared_logs = app.external_data_path().as_deref().and_then(paths::log_dir);
     let files = logging::init(&private_logs, shared_logs.as_deref());
     logging::install_panic_hook();
     if let Some(file) = files.shared.as_ref().or(files.private.as_ref()) {
@@ -623,7 +623,11 @@ impl Shell {
             self.body.height
         );
         self.status_line = line.clone();
-        logging::info(&format!("physics: {} steps, body {:.2} m", self.clock.steps(), self.body.height));
+        logging::info(&format!(
+            "physics: {} steps, cube at (0.00, {:.2}, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0",
+            self.clock.steps(),
+            self.body.height
+        ));
         // Not before a frame has been presented: the activity's content view is not ready to take a child until the
         // surface exists, and a throw there poisons the thread's JNI calls for the rest of the run.
         if presented == 0 {

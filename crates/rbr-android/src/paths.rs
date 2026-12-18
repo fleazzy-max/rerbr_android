@@ -21,6 +21,12 @@ pub fn shared_media_dir(external_files: &Path) -> Option<PathBuf> {
     Some(android.join("media").join(package.file_name()?))
 }
 
+/// The folder the logs are kept in: `Android/media/<package>/rbr/logs`, inside the app's media folder so a file
+/// manager can open it and it needs no permission. It is beside the installed game, not inside it.
+pub fn log_dir(external_files: &Path) -> Option<PathBuf> {
+    Some(shared_media_dir(external_files)?.join("rbr").join("logs"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -41,6 +47,16 @@ mod tests {
             shared_media_dir(external),
             Some(PathBuf::from("/storage/1A2B-3C4D/Android/media/dev.rerbr.android"))
         );
+    }
+
+    #[test]
+    fn the_logs_go_in_the_rbr_folder_a_file_manager_can_open() {
+        let external = Path::new("/storage/emulated/0/Android/data/dev.rerbr.android/files");
+        assert_eq!(
+            log_dir(external),
+            Some(PathBuf::from("/storage/emulated/0/Android/media/dev.rerbr.android/rbr/logs"))
+        );
+        assert_eq!(log_dir(Path::new("/data/local/tmp")), None);
     }
 
     #[test]

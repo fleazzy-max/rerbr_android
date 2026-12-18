@@ -77,14 +77,15 @@ pub struct Pixel {
     /// The left edge and the bottom edge, then the size, all in NDC.
     pub x: f32,
     pub y: f32,
-    pub size: f32,
+    pub size_x: f32,
+    pub size_y: f32,
 }
 
 /// The lit pixels of `text`, laid out from `left` along a line, `scale` being the size of one pixel in NDC.
 ///
 /// A character is four pixels wide including its gap and six tall, so a line of 40 characters at a scale of 0.02 is
 /// 3.2 across and 0.12 up: it fits any phone's screen, which is what the status line needs.
-pub fn pixels(text: &str, left: f32, bottom: f32, scale: f32) -> Vec<Pixel> {
+pub fn pixels(text: &str, left: f32, bottom: f32, scale_x: f32, scale_y: f32) -> Vec<Pixel> {
     let mut pixels = Vec::new();
     let mut x = left;
     for character in text.chars() {
@@ -99,13 +100,14 @@ pub fn pixels(text: &str, left: f32, bottom: f32, scale: f32) -> Vec<Pixel> {
                     pixels.push(Pixel {
                         x,
                         // Row 0 is the top of the glyph, and NDC counts up from the bottom.
-                        y: bottom + (4 - row) as f32 * scale,
-                        size: scale,
+                        y: bottom + (4 - row) as f32 * scale_y,
+                        size_x: scale_x,
+                        size_y,
                     });
                 }
             }
         }
-        x += 4.0 * scale;
+        x += 4.0 * scale_x;
     }
     pixels
 }
@@ -117,36 +119,45 @@ mod tests {
     #[test]
     fn only_a_space_lights_nothing() {
         for character in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,:;-+=/%()#_!?'".chars() {
-            assert!(!pixels(&character.to_string(), 0.0, 0.0, 0.1).is_empty(), "{character} draws nothing");
+            assert!(!pixels(&character.to_string(), 0.0, 0.0, 0.1, 0.1).is_empty(), "{character} draws nothing");
         }
     }
 
     #[test]
     fn a_space_lights_nothing_and_a_letter_lights_something() {
-        assert_eq!(pixels(" ", 0.0, 0.0, 0.01).len(), 0);
-        assert!(!pixels("A", 0.0, 0.0, 0.01).is_empty());
+        assert_eq!(pixels(" ", 0.0, 0.0, 0.01, 0.01).len(), 0);
+        assert!(!pixels("A", 0.0, 0.0, 0.01, 0.01).is_empty());
     }
 
     #[test]
     fn the_pixels_stay_inside_the_screen_for_a_long_line() {
         let line = "physics 100 hz - 1234.5 s simulated - body 0.00 m - no stage yet";
-        let pixels = pixels(line, -0.98, -0.95, 0.018);
+        let pixels = pixels(line, -0.98, -0.95, 0.018, 0.03);
         assert!(pixels.iter().all(|pixel| pixel.x > -1.0 && pixel.x < 1.0), "x stays on screen");
         assert!(pixels.iter().all(|pixel| pixel.y > -1.0 && pixel.y < 1.0), "y stays on screen");
     }
 
     #[test]
     fn each_character_moves_the_line_along() {
-        let one = pixels("A", 0.0, 0.0, 0.1);
-        let two = pixels("AA", 0.0, 0.0, 0.1);
+        let one = pixels("A", 0.0, 0.0, 0.1, 0.1);
+        let two = pixels("AA", 0.0, 0.0, 0.1, 0.1);
         assert_eq!(two.len(), one.len() * 2);
         let moved = two.iter().filter(|pixel| pixel.x >= 0.4).count();
         assert_eq!(moved, one.len(), "the second letter starts four pixels along");
     }
 
     #[test]
+    fn a_wide_scale_stretches_the_letters_along_the_line_only() {
+        let square = pixels("M", 0.0, 0.0, 0.02, 0.02);
+        let wide = pixels("M", 0.0, 0.0, 0.04, 0.02);
+        assert_eq!(square.len(), wide.len(), "the same pixels, moved");
+        let tallest = square.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+        assert_eq!(tallest, wide.iter().map(|p| p.y).fold(f32::MIN, f32::max), "the height does not change");
+    }
+
+    #[test]
     fn an_unknown_character_is_a_box_not_a_gap() {
         // The box glyph: three lit pixels on the top and bottom rows, two on the middle three.
-        assert_eq!(pixels("\u{00b7}", 0.0, 0.0, 0.1).len(), 3 + 2 + 2 + 2 + 3);
+        assert_eq!(pixels("\u{00b7}", 0.0, 0.0, 0.1, 0.1).len(), 3 + 2 + 2 + 2 + 3);
     }
 }

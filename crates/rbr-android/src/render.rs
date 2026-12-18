@@ -18,6 +18,19 @@ pub fn draw_distance(level: quality::Quality) -> f32 {
     }
 }
 
+/// Where the status line goes and how big its pixels are: `(left, bottom, scale_x, scale_y)` in NDC.
+///
+/// A glyph pixel must come out square on the screen. NDC spans the same two units across and down, so on a 16:9 screen
+/// one NDC unit is 1.78 times as many pixels across as down; x is scaled by `height / width` to cancel that. The line
+/// is 24 pixels tall whatever the surface is, which is readable on a 720-wide phone and does not grow with the screen.
+pub fn text_layout(width: f32, height: f32) -> (f32, f32, f32, f32) {
+    let (width, height) = (width.max(1.0), height.max(1.0));
+    let scale_y = (24.0 / (height / 2.0)).max(0.004);
+    let scale_x = scale_y * (height / width);
+    let margin = 12.0;
+    (-1.0 + 2.0 * margin / width, -1.0 + 2.0 * margin / height, scale_x, scale_y)
+}
+
 /// How many vertices the text may use: a 60-character line is about 3000.
 const OVERLAY_VERTICES: usize = 8192;
 
@@ -231,7 +244,7 @@ impl Scene {
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &module,
-                entry_point: Some("vs_main"),
+                entry_point: Some("vs_screen"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 buffers: &[Some(LAYOUT)],
             },
@@ -266,7 +279,7 @@ impl Scene {
         let (mut ground, mut ground_indices) = ground_plane();
         let cube_at = ground.len() as u64;
         ground.extend(cube(0.0));
-        ground_indices.extend((0..36u32).map(|index| cube_at as u32 + index));
+        ground_indices.extend(cube_indices(cube_at as u32));
 
         let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("vertices"),
@@ -304,10 +317,14 @@ impl Scene {
     /// Called at the same rate the line changes rather than every frame: the quads are built on the CPU, and a phone
     /// at 30 fps should not spend its frame budget rebuilding text that has not changed.
     pub fn set_status(&mut self, queue: &wgpu::Queue, text: &str) {
-        let pixels = crate::text::pixels(text, -0.98, -0.95, 0.022);
+        // A glyph pixel must be square on the screen, and NDC is not square: the height spans the same 2 units as the
+        // width over fewer pixels, so x is scaled by height/width. 24 pixels of text is readable on a 720-wide phone.
+        let (left, bottom, scale_x, scale_y) = text_layout(self.width as f32, self.height as f32);
+        let pixels = crate::text::pixels(text, left, bottom, scale_x, scale_y);
         let mut vertices = Vec::with_capacity(pixels.len() * 6);
         for pixel in pixels {
-            let (x0, y0, x1, y1) = (pixel.x, pixel.y, pixel.x + pixel.size, pixel.y + pixel.size);
+            let (x0, y0) = (pixel.x, pixel.y);
+            let (x1, y1) = (pixel.x + pixel.size_x, pixel.y + pixel.size_y);
             let colour = [0.95, 0.94, 0.96];
             for (x, y) in [(x0, y0), (x1, y0), (x1, y1), (x0, y0), (x1, y1), (x0, y1)] {
                 vertices.push(Vertex { position: [x, y, 0.0], colour });
@@ -442,8 +459,28 @@ fn ground_plane() -> (Vec<Vertex>, Vec<u32>) {
     (vertices, indices)
 }
 
+/// The twelve triangles of the cube, as indices into its eight corners.
+///
+/// The corners are numbered by bit: 1 is +x, 2 is +z, 4 is +y. Winding is anticlockwise seen from outside, which is
+/// what a pipeline with culling on expects.
+pub fn cube_indices(base: u32) -> Vec<u32> {
+    let faces: [[u32; 4]; 6] = [
+        [0, 2, 3, 1], // bottom
+        [4, 5, 7, 6], // top
+        [2, 6, 7, 3], // front
+        [0, 1, 5, 4], // back
+        [0, 4, 6, 2], // left
+        [1, 3, 7, 5], // right
+    ];
+    let mut indices = Vec::with_capacity(36);
+    for [a, b, c, d] in faces {
+        indices.extend([base + a, base + b, base + c, base + a, base + c, base + d]);
+    }
+    indices
+}
+
 /// A cube a metre across, sitting on `height`.
-fn cube(height: f32) -> Vec<Vertex> {
+pub fn cube(height: f32) -> Vec<Vertex> {
     let y = height;
     let mut vertices = Vec::with_capacity(8);
     for corner in 0..8 {
@@ -497,6 +534,38 @@ mod tests {
         let w = view_proj[3][3];
         let z = view_proj[2][3];
         assert!(z > w, "five metres away is past a one-metre far plane");
+    }
+
+    #[test]
+    fn the_cube_is_eight_corners_and_twelve_triangles() {
+        let corners = cube(0.0);
+        assert_eq!(corners.len(), 8, "eight corners");
+        let indices = cube_indices(0);
+        assert_eq!(indices.len(), 36, "twelve triangles");
+        assert!(indices.iter().all(|index| (*index as usize) < corners.len()), "every index names a corner");
+        for corner in 0..8u32 {
+            assert!(indices.contains(&corner), "corner {corner} is part of no face");
+        }
+    }
+
+    #[test]
+    fn the_cube_is_a_metre_across() {
+        let corners = cube(3.0);
+        let lowest = corners.iter().map(|v| v.position[1]).fold(f32::MAX, f32::min);
+        let highest = corners.iter().map(|v| v.position[1]).fold(f32::MIN, f32::max);
+        assert_eq!((lowest, highest), (3.0, 4.0), "it sits on its height and is a metre tall");
+        let widest = corners.iter().map(|v| v.position[0]).fold(f32::MIN, f32::max);
+        assert_eq!(widest, 0.5);
+    }
+
+    #[test]
+    fn the_text_pixels_come_out_square_on_the_screen() {
+        // On a 16:9 screen a square glyph pixel must be 1.78 times as wide in NDC as it is tall, because NDC is not
+        // square: this is the check that the line does not look squashed.
+        let (left, bottom, scale_x, scale_y) = text_layout(1600.0, 720.0);
+        assert!((scale_x * 1600.0 - scale_y * 720.0).abs() < 1e-3, "a pixel is square in screen pixels");
+        assert!(left > -1.0 && bottom > -1.0, "the line is inside the screen");
+        assert!((scale_y * 720.0 / 2.0 - 24.0).abs() < 0.01, "the line is 24 pixels tall");
     }
 
     #[test]

@@ -37,6 +37,9 @@ pub struct LogFiles {
 
 /// Starts the log: `crash.log` in `logs`, and in `shared` when the phone has a folder a file manager can reach.
 ///
+/// A log bigger than this is rotated at the next start.
+const MAX_BYTES: u64 = 256 * 1024;
+
 /// A folder that cannot be opened is a line in the other log, never a failure: the app runs without its log.
 pub fn init(logs: &Path, shared: Option<&Path>) -> LogFiles {
     let mut opened = Vec::new();
@@ -47,6 +50,11 @@ pub fn init(logs: &Path, shared: Option<&Path>) -> LogFiles {
             continue;
         }
         let path = dir.join(CRASH_LOG);
+        // One previous copy is kept and the rest is dropped, so a phone that has been running for months still has a
+        // log a file manager can open rather than a file too big to mail.
+        if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > MAX_BYTES) {
+            let _ = std::fs::rename(&path, dir.join(format!("{CRASH_LOG}.1")));
+        }
         match OpenOptions::new().create(true).append(true).open(&path) {
             Ok(file) => opened.push((path.clone(), Mutex::new(file))),
             Err(e) => logcat(ERROR, &format!("no log file in {}: {e}", dir.display())),

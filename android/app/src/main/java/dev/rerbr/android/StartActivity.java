@@ -213,9 +213,17 @@ public class StartActivity extends Activity {
                     throw new IOException("could not make " + staging);
                 }
                 copy(tree, gameRoot, staging, total, new long[] {0}, progress);
+                // The logs live inside the installed folder so a file manager can open them; a reinstall must not
+                // take them with it.
+                final File logs = new File(target, "logs");
+                final File kept = new File(target.getParentFile(), "logs-kept");
+                final boolean hadLogs = logs.isDirectory() && logs.renameTo(kept);
                 deleteTree(target);
                 if (!staging.renameTo(target)) {
                     throw new IOException("could not move the new files into place");
+                }
+                if (hadLogs) {
+                    kept.renameTo(new File(target, "logs"));
                 }
             } catch (Cancelled e) {
                 failure = "cancelled";
