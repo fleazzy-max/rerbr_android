@@ -20,8 +20,9 @@ env:
   NDK_VERSION: r27c
   CARGO_NDK_VERSION: 4.1.2
   GRADLE_VERSION: 8.11.1
-  # arm64 for the baseline (A04e, S22), 32-bit for the phones that are not; one APK each.
-  ABIS: arm64-v8a armeabi-v7a
+  # arm64 only: the physics engine reserves four gigabytes of address space (rbr-physics/src/mem/pages.rs), which a
+  # 32-bit process cannot have. The baseline phones (A04e, S22) are 64-bit.
+  ABIS: arm64-v8a
   # Vulkan 1.0 is API 24, the lowest this is written against.
   API_LEVEL: "24"
 
@@ -35,7 +36,7 @@ jobs:
       - name: Rust 1.97.1 and the Android targets
         uses: dtolnay/rust-toolchain@1.97.1
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi
+          targets: aarch64-linux-android
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -94,7 +95,7 @@ jobs:
       - name: Build the libraries
         run: |
           set -euo pipefail
-          cargo ndk -t arm64-v8a -t armeabi-v7a -P "$API_LEVEL" -o android/app/src/main/jniLibs build -p rbr-android
+          cargo ndk -t arm64-v8a -P "$API_LEVEL" -o android/app/src/main/jniLibs build -p rbr-android
           ls -lh android/app/src/main/jniLibs/*/librbr_android.so
 
       # The APK carries the stripped library (118 MB becomes 14 MB); the symbols stay beside it, for reading a
