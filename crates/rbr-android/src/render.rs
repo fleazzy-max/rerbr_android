@@ -55,6 +55,7 @@ struct Vertex {
     colour: [f32; 3],
 }
 
+#[cfg(target_os = "android")]
 const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
     array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
     step_mode: wgpu::VertexStepMode::Vertex,
@@ -156,6 +157,7 @@ fn normalise(v: [f32; 3]) -> [f32; 3] {
 }
 
 /// The scene, and the GPU objects it needs. Rebuilt when the surface changes size.
+#[cfg(target_os = "android")]
 pub struct Scene {
     pipeline: wgpu::RenderPipeline,
     /// Text drawn by the renderer: a View over a native surface gets erased by the next frame.
@@ -175,6 +177,7 @@ pub struct Scene {
     far: f32,
 }
 
+#[cfg(target_os = "android")]
 impl Scene {
     /// Builds the scene for a surface of this size. `far` is the draw distance in metres.
     pub fn new(
@@ -439,6 +442,7 @@ impl Scene {
     }
 }
 
+#[cfg(target_os = "android")]
 fn depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {
