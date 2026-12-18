@@ -97,6 +97,7 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
     let settings_text = shell.settings_text();
     shell.layout = settings_text.as_deref().map_or_else(touch::Layout::default, touch::Layout::from_settings);
     shell.hud_on = settings_text.as_deref().is_none_or(|text| !settings::off(text, "hud"));
+    shell.stage_line = "stage: none".to_owned();
     logging::info(&format!("overlay: {}", if shell.hud_on { "on" } else { "off (hud = off)" }));
     if let Err(e) = event_loop.run_app(&mut shell) {
         logging::error(&format!("event loop: {e}"));
@@ -207,6 +208,8 @@ struct Shell {
     overlay_reported: bool,
     /// The status line as it was last written, drawn by the renderer as well as the Java overlay.
     status_line: String,
+    /// What the stage turned out to be: its name and its size, or why it could not be read.
+    stage_line: String,
     /// The log a failure points at.
     log: Option<PathBuf>,
     /// A startup failure is said once, not on every resume that retries.
@@ -506,6 +509,12 @@ impl Shell {
                     lists.first_stage.as_deref().unwrap_or("none")
                 ));
                 self.lists = Some(lists);
+                // Step one of loading a stage: name it. The geometry is read in the next build, so a wrong name is
+                // seen on the phone before any of it is drawn.
+                if let Some(stage) = self.lists.as_ref().and_then(|lists| lists.first_stage.clone()) {
+                    self.stage_line = format!("stage: {stage}");
+                    logging::info(&format!("stage line: {}", self.stage_line));
+                }
             }
             Err(e) => logging::error(&format!("game lists: {e}")),
         }
@@ -647,10 +656,11 @@ impl Shell {
         self.status_at = Some(now);
         let presented = self.gpu.as_ref().map_or(0, |gpu| gpu.presented);
         let line = format!(
-            "physics {} Hz - {:.1} s simulated\nbody {:.2} m - no stage yet",
+            "physics {} Hz - {:.1} s\nbody {:.2} m\n{}",
             sim::HZ,
             self.clock.simulated(),
-            self.body.height
+            self.body.height,
+            self.stage_line
         );
         self.status_line = line.clone();
         logging::info(&format!(
