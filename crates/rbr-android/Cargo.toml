@@ -26,4 +26,5 @@ libc = "0.2"
 jni = "0.21"
 winit = { version = "0.30", features = ["android-native-activity"] }
 wgpu = "30"
+bytemuck = { version = "1", features = ["derive"] }
 futures-executor = "0.3"

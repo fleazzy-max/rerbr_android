@@ -161,3 +161,23 @@ A Rust batch, as merged, includes:
 - for visible or audible systems: before/after captures or a short audio render;
 - short updates to the area's note for verified layouts and behaviour, and a report listing commits, checks and
   blockers.
+
+## Resume here
+
+The owner asked that work resume automatically at the point it stopped. This section is that point: read it first,
+then `PORTING.md`'s "Where milestone 3 stands" table.
+
+* **Branch**: `android-arm64`. Push with `REPO_PAT`; never print it (`| sed "s/${REPO_PAT}/<redacted>/g"`).
+* **Last green build**: see the newest row in PORTING.md.
+* **Done**: start screen and menus, game-file install (cancel keeps the old install), Controls and Saves menus,
+  physics clock in process (`sim.rs`), content layer (`content.rs`, `MODS.md`), arm64 only.
+* **In flight**: milestone 3 stage 2, the first scene (`render.rs`: one pipeline, chequerboard ground, a cube the
+  physics moves, a depth buffer, draw distance from the quality level).
+* **Next, in order**: (a) make stage 2 green and confirm on the phone that the cube falls and rests; (b) stage 3, a
+  real stage from the install, textures downscaled to `Limits::max_texture`; (c) the x86_64 slice and the emulator job;
+  (d) the fixed debug key secrets (owner must add them; `keystore.yml` makes the key).
+* **Do not**: change physics behaviour, commit game files or logs, or claim anything works on the phone before the
+  owner says so. Verify with `cargo test -p rbr-android` and CI, never by assumption.
+* **The toolchain is wiped between sessions**: reinstall with `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs
+  | sh -s -- -y --default-toolchain 1.97.1 --profile minimal -c rustfmt -c clippy` and
+  `rustup target add aarch64-linux-android` before trying to build locally.

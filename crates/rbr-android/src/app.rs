@@ -17,7 +17,7 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::platform::android::EventLoopBuilderExtAndroid;
 use winit::window::{Window, WindowId};
 
-use crate::{content, crash, game, logging, paths, perf, quality, settings, sim, touch, ui};
+use crate::{content, crash, game, logging, paths, perf, quality, render, settings, sim, touch, ui};
 
 /// How often the status line is rewritten: often enough to be live, rarely enough not to cost a JNI call a frame.
 const STATUS_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
@@ -223,6 +223,8 @@ struct Gpu {
     frames: perf::FrameTimes,
     /// Frames handed to the compositor, so the log says when the screen first had something on it.
     presented: u32,
+    /// The scene, made once the surface exists.
+    scene: Option<render::Scene>,
     last_frame: Option<Instant>,
 }
 
@@ -381,6 +383,7 @@ impl Shell {
             max_dimension,
             frames: perf::FrameTimes::default(),
             presented: 0,
+            scene: None,
             last_frame: None,
         });
         self.redraw();
@@ -535,6 +538,8 @@ impl Shell {
     /// Clears the screen to the colour the controls ask for ([`clear_colour`]).
     fn draw(&mut self) {
         self.advance_physics(Instant::now());
+        let cube_height = self.body.height;
+        let background = clear_colour(self.shown);
         let (Some(window), Some(gpu)) = (&self.window, &mut self.gpu) else { return };
         let now = Instant::now();
         if let Some(last) = gpu.last_frame {
@@ -549,21 +554,28 @@ impl Shell {
             }
         };
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("clear") });
-        {
-            let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("clear"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(clear_colour(self.shown)),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
+        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("scene") });
+        if gpu.scene.is_none() {
+            logging::info(&format!(
+                "scene: {}x{}, draw distance {} m, textures up to {} px",
+                gpu.config.width,
+                gpu.config.height,
+                render::draw_distance(gpu.quality),
+                gpu.max_dimension
+            ));
+            gpu.scene = Some(render::Scene::new(
+                &gpu.device,
+                gpu.config.format,
+                gpu.config.width,
+                gpu.config.height,
+                render::draw_distance(gpu.quality),
+            ));
+        }
+        if let Some(scene) = &mut gpu.scene {
+            scene.set_size(&gpu.device, gpu.config.width, gpu.config.height);
+            scene.set_far(render::draw_distance(gpu.quality));
+            scene.frame(&gpu.queue, cube_height);
+            scene.draw(&mut encoder, &view, background);
         }
         gpu.queue.submit(Some(encoder.finish()));
         gpu.queue.present(frame);

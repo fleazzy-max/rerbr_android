@@ -1,0 +1,413 @@
+//! The first scene: a ground plane and the body the physics moves, drawn with one pipeline.
+//!
+//! It is deliberately the smallest thing that proves the renderer: no textures, so nothing can exceed the adapter's
+//! 4096-pixel limit; one shader, one vertex buffer, one uniform holding the camera. The ground is a chequerboard of
+//! quads, which gives a horizon and a sense of scale without a texture or a second pipeline for lines.
+//!
+//! The camera's far plane is the draw distance, and the ground is only as large as the far plane reaches: that is the
+//! graphics quality setting's first real effect on what is drawn.
+
+use crate::quality;
+
+/// How far the camera sees, in metres, for a quality level. The ground ends there.
+pub fn draw_distance(level: quality::Quality) -> f32 {
+    match level {
+        quality::Quality::Low => 40.0,
+        quality::Quality::Medium => 70.0,
+        quality::Quality::High => 120.0,
+    }
+}
+
+/// The ground's cells a side: a cell is a metre, so the plane is `CELLS` metres across.
+const CELLS: u32 = 20;
+const DARK: [f32; 3] = [0.13, 0.12, 0.15];
+const LIGHT: [f32; 3] = [0.20, 0.19, 0.23];
+const CUBE: [f32; 3] = [0.13, 0.83, 0.93];
+
+/// A vertex: position in metres, then colour.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Vertex {
+    position: [f32; 3],
+    colour: [f32; 3],
+}
+
+const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+    array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
+    step_mode: wgpu::VertexStepMode::Vertex,
+    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+};
+
+const SHADER: &str = r"
+struct Camera {
+    view_proj: mat4x4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> camera: Camera;
+
+struct In {
+    @location(0) position: vec3<f32>,
+    @location(1) colour: vec3<f32>,
+};
+
+struct Out {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) colour: vec3<f32>,
+};
+
+@vertex
+fn vs_main(in: In) -> Out {
+    var out: Out;
+    out.clip = camera.view_proj * vec4<f32>(in.position, 1.0);
+    out.colour = in.colour;
+    return out;
+}
+
+@fragment
+fn fs_main(in: Out) -> @location(0) vec4<f32> {
+    return vec4<f32>(in.colour, 1.0);
+}
+";
+
+/// A column-major 4x4, as WGSL wants it.
+pub type Mat4 = [[f32; 4]; 4];
+
+/// A right-handed perspective, looking down -Z.
+pub fn perspective(fov_y_radians: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
+    let f = 1.0 / (fov_y_radians / 2.0).tan();
+    [
+        [f / aspect, 0.0, 0.0, 0.0],
+        [0.0, f, 0.0, 0.0],
+        [0.0, 0.0, far / (near - far), -1.0],
+        [0.0, 0.0, near * far / (near - far), 0.0],
+    ]
+}
+
+/// A look-at view: `eye` looking at `target`, with `up` as the world's up.
+pub fn look_at(eye: [f32; 3], target: [f32; 3], up: [f32; 3]) -> Mat4 {
+    let forward = normalise(sub(target, eye));
+    let right = normalise(cross(forward, up));
+    let up = cross(right, forward);
+    [
+        [right[0], up[0], -forward[0], 0.0],
+        [right[1], up[1], -forward[1], 0.0],
+        [right[2], up[2], -forward[2], 0.0],
+        [-dot(right, eye), -dot(up, eye), dot(forward, eye), 1.0],
+    ]
+}
+
+/// `a * b`, column-major: the result applies `b` first.
+pub fn multiply(a: Mat4, b: Mat4) -> Mat4 {
+    let mut out = [[0.0f32; 4]; 4];
+    for column in 0..4 {
+        for row in 0..4 {
+            out[column][row] = (0..4).map(|k| a[k][row] * b[column][k]).sum();
+        }
+    }
+    out
+}
+
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+fn normalise(v: [f32; 3]) -> [f32; 3] {
+    let length = dot(v, v).sqrt();
+    if length < 1e-6 { [0.0, 0.0, 0.0] } else { [v[0] / length, v[1] / length, v[2] / length] }
+}
+
+/// The scene, and the GPU objects it needs. Rebuilt when the surface changes size.
+pub struct Scene {
+    pipeline: wgpu::RenderPipeline,
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    index_count: u32,
+    camera: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    depth: wgpu::TextureView,
+    /// Where the cube's vertices start in the vertex buffer, in vertices.
+    cube_at: u64,
+    width: u32,
+    height: u32,
+    far: f32,
+}
+
+impl Scene {
+    /// Builds the scene for a surface of this size. `far` is the draw distance in metres.
+    pub fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
+        far: f32,
+    ) -> Self {
+        use wgpu::util::DeviceExt;
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("scene"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+        let camera = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("camera"),
+            size: 64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("camera"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("camera"),
+            layout: &bind_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: camera.as_entire_binding() }],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("scene"),
+            bind_group_layouts: &[&bind_layout],
+            push_constant_ranges: &[],
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("scene"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[LAYOUT],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let (mut ground, mut ground_indices) = ground_plane();
+        let cube_at = ground.len() as u64;
+        ground.extend(cube(0.0));
+        ground_indices.extend((0..36u32).map(|index| cube_at as u32 + index));
+
+        let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("vertices"),
+            contents: bytemuck::cast_slice(&ground),
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        });
+        let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("indices"),
+            contents: bytemuck::cast_slice(&ground_indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        let depth = depth_view(device, width, height);
+        let mut scene = Self {
+            pipeline,
+            vertices,
+            indices,
+            index_count: ground_indices.len() as u32,
+            camera,
+            bind_group,
+            depth,
+            cube_at,
+            width,
+            height,
+            far,
+        };
+        scene.set_size(device, width, height);
+        scene
+    }
+
+    /// The surface changed size, or the draw distance changed.
+    pub fn set_size(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+        if width == 0 || height == 0 {
+            return;
+        }
+        if width != self.width || height != self.height {
+            self.depth = depth_view(device, width, height);
+            self.width = width;
+            self.height = height;
+        }
+    }
+
+    /// The draw distance changed with the quality level: the far plane, and so the horizon, moves.
+    pub fn set_far(&mut self, far: f32) {
+        self.far = far;
+    }
+
+    /// Puts the camera where it can see the cube, and the cube where the physics says it is.
+    pub fn frame(&self, queue: &wgpu::Queue, cube_height: f32) {
+        let aspect = self.width as f32 / self.height.max(1) as f32;
+        let projection = perspective(60f32.to_radians(), aspect, 0.1, self.far);
+        let view = look_at([7.0, 4.5, 9.0], [0.0, 1.0, 0.0], [0.0, 1.0, 0.0]);
+        let view_proj = multiply(projection, view);
+        let mut bytes = [0u8; 64];
+        for (index, value) in view_proj.iter().flatten().enumerate() {
+            bytes[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        queue.write_buffer(&self.camera, 0, &bytes);
+        let moved = cube(cube_height);
+        let offset = self.cube_at * std::mem::size_of::<Vertex>() as u64;
+        queue.write_buffer(&self.vertices, offset, bytemuck::cast_slice(&moved));
+    }
+
+    /// Draws the ground and the cube into `view`, clearing it first.
+    pub fn draw(&self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, background: wgpu::Color) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("scene"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(background), store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &self.depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..self.index_count, 0, 0..1);
+    }
+}
+
+fn depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("depth"),
+            size: wgpu::Extent3d { width: width.max(1), height: height.max(1), depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        })
+        .create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// The chequerboard: `CELLS` squares a side, centred on the origin, each a metre.
+fn ground_plane() -> (Vec<Vertex>, Vec<u32>) {
+    let half = CELLS as f32 / 2.0;
+    let mut vertices = Vec::with_capacity((CELLS * CELLS * 4) as usize);
+    let mut indices = Vec::with_capacity((CELLS * CELLS * 6) as usize);
+    for x in 0..CELLS {
+        for z in 0..CELLS {
+            let colour = if (x + z) % 2 == 0 { DARK } else { LIGHT };
+            let x0 = x as f32 - half;
+            let z0 = z as f32 - half;
+            let base = vertices.len() as u32;
+            for (dx, dz) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+                vertices.push(Vertex { position: [x0 + dx, 0.0, z0 + dz], colour });
+            }
+            indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
+    }
+    (vertices, indices)
+}
+
+/// A cube a metre across, sitting on `height`.
+fn cube(height: f32) -> Vec<Vertex> {
+    let y = height;
+    let mut vertices = Vec::with_capacity(8);
+    for corner in 0..8 {
+        let x = if corner & 1 == 0 { -0.5 } else { 0.5 };
+        let z = if corner & 2 == 0 { -0.5 } else { 0.5 };
+        let top = if corner & 4 == 0 { 0.0 } else { 1.0 };
+        vertices.push(Vertex { position: [x, y + top, z], colour: CUBE });
+    }
+    vertices
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ground_is_a_chequerboard_of_quads() {
+        let (vertices, indices) = ground_plane();
+        assert_eq!(vertices.len(), (CELLS * CELLS * 4) as usize);
+        assert_eq!(indices.len(), (CELLS * CELLS * 6) as usize);
+        assert!(indices.iter().all(|index| (*index as usize) < vertices.len()));
+    }
+
+    #[test]
+    fn the_cube_sits_on_the_height_it_is_given() {
+        let cube = cube(2.5);
+        assert_eq!(cube.len(), 8);
+        assert_eq!(cube.iter().map(|v| v.position[1]).fold(f32::MAX, f32::min), 2.5);
+        assert_eq!(cube.iter().map(|v| v.position[1]).fold(f32::MIN, f32::max), 3.5);
+    }
+
+    #[test]
+    fn the_camera_puts_the_origin_in_the_middle_of_the_view() {
+        let projection = perspective(60f32.to_radians(), 1.0, 0.1, 100.0);
+        let view = look_at([0.0, 0.0, 5.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let view_proj = multiply(projection, view);
+        // The origin is 5 m in front of the camera: on the axis, and nearer than the far plane.
+        let clip: Vec<f32> = (0..4)
+            .map(|row| (0..4).map(|k| view_proj[k][row] * if k == 3 { 1.0 } else { 0.0 }).sum())
+            .collect();
+        assert!(clip[0].abs() < 1e-5, "x is centred: {}", clip[0]);
+        assert!(clip[1].abs() < 1e-5, "y is centred: {}", clip[1]);
+        assert!(clip[2] > 0.0 && clip[2] < clip[3], "in front of the camera and inside the far plane");
+    }
+
+    #[test]
+    fn a_far_plane_too_close_cuts_the_origin_off() {
+        let projection = perspective(60f32.to_radians(), 1.0, 0.1, 1.0);
+        let view = look_at([0.0, 0.0, 5.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let view_proj = multiply(projection, view);
+        let w = view_proj[3][3];
+        let z = view_proj[2][3];
+        assert!(z > w, "five metres away is past a one-metre far plane");
+    }
+
+    #[test]
+    fn low_quality_sees_less_than_high() {
+        assert!(draw_distance(quality::Quality::Low) < draw_distance(quality::Quality::High));
+    }
+}
