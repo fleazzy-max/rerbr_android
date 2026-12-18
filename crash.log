@@ -8,247 +8,39 @@ I quality: low (render scale 0.50, 1 frames in flight, chosen from the adapter's
 I surface 778x360 Rgba8UnormSrgb of a 1555x720 screen, at most 4096 on a side
 I touch layout: steering 0.45, deadzone 0.08, sensitivity 1.00, brake [0.55, 0.0, 0.45, 0.5], throttle [0.55, 0.5, 0.45, 0.5], handbrake [0.44, 0.0, 0.12, 0.2]
 I window and surface ready
-I content: base only · limits: texture 4096 px, 512 MB · base /storage/emulated/0/Android/media/dev.rerbr.android/rbr/rbr · car list missing · texture limit 4096 px
-E game files: /storage/emulated/0/Android/media/dev.rerbr.android/rbr/rbr — missing misc.rbz, audio.dat, Cars/Cars.ini, Maps/Tracks.ini, Cars/, Maps/, NGP physics: not there (retail physics)
+I content: base only · limits: texture 4096 px, 512 MB · base /storage/emulated/0/Android/media/dev.rerbr.android/rbr · car list /storage/emulated/0/Android/media/dev.rerbr.android/rbr/Cars/Cars.ini · texture limit 4096 px
+I game files: /storage/emulated/0/Android/media/dev.rerbr.android/rbr — all there, NGP physics: there
+I game lists: 8 cars, 68 stages (first car: "Cars\xsara\xsara.sgc", first stage: "Maps\track-4")
 I physics: 0 steps, cube at (0.00, 2.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
 I scene: 778x360, draw distance 40 m, textures up to 4096 px
-E PANIC at panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.1/src/backend/wgpu_core.rs:1414:26:
-wgpu error: Validation Error
-
-Caused by:
-  In Device::create_render_pipeline, label = 'text'
-    Error matching ShaderStages(VERTEX) shader requirements against the pipeline
-      Unable to find entry point 'vs_screen'
-
-
-   0: <unknown>
-   1: <unknown>
-   2: <unknown>
-   3: <unknown>
-   4: <unknown>
-   5: <unknown>
-   6: <unknown>
-   7: <unknown>
-   8: <unknown>
-   9: <unknown>
-  10: <unknown>
-  11: <unknown>
-  12: <unknown>
-  13: <unknown>
-  14: <unknown>
-  15: <unknown>
-  16: <unknown>
-  17: <unknown>
-  18: <unknown>
-  19: <unknown>
-  20: <unknown>
-  21: <unknown>
-  22: <unknown>
-  23: <unknown>
-  24: <unknown>
-  25: <unknown>
-  26: <unknown>
-  27: <unknown>
-  28: android_main
-  29: <unknown>
-  30: <unknown>
-  31: <unknown>
-  32: <unknown>
-  33: <unknown>
-  34: <unknown>
-  35: <unknown>
-  36: <unknown>
-  37: <unknown>
-  38: <unknown>
-  39: <unknown>
-  40: <unknown>
-  41: <unknown>
-  42: <unknown>
-  43: <unknown>
-  44: <unknown>
-  45: <unknown>
-  46: <unknown>
-  47: <unknown>
-  48: <unknown>
-  49: <unknown>
-  50: <unknown>
-  51: <unknown>
-  52: <unknown>
-  53: <unknown>
-  54: <unknown>
-  55: <unknown>
-  56: <unknown>
-  57: _ZL15__pthread_startPv
-  58: __start_thread
-
-E PANIC at panicked at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:225:5:
-panic in a function that cannot unwind
-   0: <unknown>
-   1: <unknown>
-   2: <unknown>
-   3: <unknown>
-   4: <unknown>
-   5: <unknown>
-   6: <unknown>
-   7: <unknown>
-   8: <unknown>
-   9: android_main
-  10: <unknown>
-  11: <unknown>
-  12: <unknown>
-  13: <unknown>
-  14: <unknown>
-  15: <unknown>
-  16: <unknown>
-  17: <unknown>
-  18: <unknown>
-  19: <unknown>
-  20: <unknown>
-  21: <unknown>
-  22: <unknown>
-  23: <unknown>
-  24: <unknown>
-  25: <unknown>
-  26: <unknown>
-  27: <unknown>
-  28: <unknown>
-  29: <unknown>
-  30: <unknown>
-  31: <unknown>
-  32: <unknown>
-  33: <unknown>
-  34: <unknown>
-  35: <unknown>
-  36: <unknown>
-  37: <unknown>
-  38: _ZL15__pthread_startPv
-  39: __start_thread
-
-F SIGABRT (6) at 0x285a00000ef2 pc 0x7889b13204
-I rbr-android 0.1.0-alpha.10 starting
-I log: /storage/emulated/0/Android/media/dev.rerbr.android/rbr/logs/crash.log (copy: /data/user/0/dev.rerbr.android/files/logs/crash.log)
-I overlay: on
-I backend: Vulkan
-I adapter: AdapterInfo { name: "PowerVR Rogue GE8320", vendor: 4112, device: 571490328, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "PowerVR Rogue Vulkan Driver", driver_info: "1.13@5776728", backend: Vulkan, subgroup_min_size: 4, subgroup_max_size: 128, transient_saves_memory: Some(false), limit_bucket: None }
-I adapter limits: texture 4096x4096, array layers 2048, buffer 1073741824 bytes, storage buffer 134217728 bytes
-I quality: low (render scale 0.50, 1 frames in flight, chosen from the adapter's name)
-I surface 778x360 Rgba8UnormSrgb of a 1555x720 screen, at most 4096 on a side
-I touch layout: steering 0.45, deadzone 0.08, sensitivity 1.00, brake [0.55, 0.0, 0.45, 0.5], throttle [0.55, 0.5, 0.45, 0.5], handbrake [0.44, 0.0, 0.12, 0.2]
-I window and surface ready
-I content: base only · limits: texture 4096 px, 512 MB · base /storage/emulated/0/Android/media/dev.rerbr.android/rbr/rbr · car list missing · texture limit 4096 px
-E game files: /storage/emulated/0/Android/media/dev.rerbr.android/rbr/rbr — missing misc.rbz, audio.dat, Cars/Cars.ini, Maps/Tracks.ini, Cars/, Maps/, NGP physics: not there (retail physics)
-I physics: 0 steps, cube at (0.00, 2.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
-I scene: 778x360, draw distance 40 m, textures up to 4096 px
-E PANIC at panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.1/src/backend/wgpu_core.rs:1414:26:
-wgpu error: Validation Error
-
-Caused by:
-  In Device::create_render_pipeline, label = 'text'
-    Error matching ShaderStages(VERTEX) shader requirements against the pipeline
-      Unable to find entry point 'vs_screen'
-
-
-   0: <unknown>
-   1: <unknown>
-   2: <unknown>
-   3: <unknown>
-   4: <unknown>
-   5: <unknown>
-   6: <unknown>
-   7: <unknown>
-   8: <unknown>
-   9: <unknown>
-  10: <unknown>
-  11: <unknown>
-  12: <unknown>
-  13: <unknown>
-  14: <unknown>
-  15: <unknown>
-  16: <unknown>
-  17: <unknown>
-  18: <unknown>
-  19: <unknown>
-  20: <unknown>
-  21: <unknown>
-  22: <unknown>
-  23: <unknown>
-  24: <unknown>
-  25: <unknown>
-  26: <unknown>
-  27: <unknown>
-  28: android_main
-  29: <unknown>
-  30: <unknown>
-  31: <unknown>
-  32: <unknown>
-  33: <unknown>
-  34: <unknown>
-  35: <unknown>
-  36: <unknown>
-  37: <unknown>
-  38: <unknown>
-  39: <unknown>
-  40: <unknown>
-  41: <unknown>
-  42: <unknown>
-  43: <unknown>
-  44: <unknown>
-  45: <unknown>
-  46: <unknown>
-  47: <unknown>
-  48: <unknown>
-  49: <unknown>
-  50: <unknown>
-  51: <unknown>
-  52: <unknown>
-  53: <unknown>
-  54: <unknown>
-  55: <unknown>
-  56: <unknown>
-  57: _ZL15__pthread_startPv
-  58: __start_thread
-
-E PANIC at panicked at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:225:5:
-panic in a function that cannot unwind
-   0: <unknown>
-   1: <unknown>
-   2: <unknown>
-   3: <unknown>
-   4: <unknown>
-   5: <unknown>
-   6: <unknown>
-   7: <unknown>
-   8: <unknown>
-   9: android_main
-  10: <unknown>
-  11: <unknown>
-  12: <unknown>
-  13: <unknown>
-  14: <unknown>
-  15: <unknown>
-  16: <unknown>
-  17: <unknown>
-  18: <unknown>
-  19: <unknown>
-  20: <unknown>
-  21: <unknown>
-  22: <unknown>
-  23: <unknown>
-  24: <unknown>
-  25: <unknown>
-  26: <unknown>
-  27: <unknown>
-  28: <unknown>
-  29: <unknown>
-  30: <unknown>
-  31: <unknown>
-  32: <unknown>
-  33: <unknown>
-  34: <unknown>
-  35: <unknown>
-  36: <unknown>
-  37: <unknown>
-  38: _ZL15__pthread_startPv
-  39: __start_thread
-
-F SIGABRT (6) at 0x285a000015dd pc 0x7889b13204
+I first frame presented
+I surface 778x360 of a 1555x720 screen
+I physics: 50 steps, cube at (0.00, 0.75, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 104 steps, cube at (0.00, 0.33, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 155 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 207 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 260 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 311 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 362 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 413 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 463 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 33.2 over 5.0 s, 167 frames, worst 10.8
+I physics: 514 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 565 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 616 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 669 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 722 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 772 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 826 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 876 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 928 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 981 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 28.9 over 5.0 s, 145 frames, worst 12.3
+I physics: 1033 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1084 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1136 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1188 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1240 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1293 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1344 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I suspended

@@ -647,7 +647,7 @@ impl Shell {
         self.status_at = Some(now);
         let presented = self.gpu.as_ref().map_or(0, |gpu| gpu.presented);
         let line = format!(
-            "physics {} Hz - {:.1} s simulated - body {:.2} m - no stage yet",
+            "physics {} Hz - {:.1} s simulated\nbody {:.2} m - no stage yet",
             sim::HZ,
             self.clock.simulated(),
             self.body.height

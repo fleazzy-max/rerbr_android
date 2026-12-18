@@ -87,12 +87,19 @@ pub struct Pixel {
 /// 3.2 across and 0.12 up: it fits any phone's screen, which is what the status line needs.
 pub fn pixels(text: &str, left: f32, bottom: f32, scale_x: f32, scale_y: f32) -> Vec<Pixel> {
     let mut pixels = Vec::new();
+    let lines: Vec<&str> = text.split('\n').collect();
+    for (index, line) in lines.iter().enumerate() {
+        // The first line sits at `bottom`; later lines go above it, one glyph height plus a gap apart.
+        let baseline = bottom + (lines.len() - 1 - index) as f32 * 6.0 * scale_y;
+        pixels.extend(line_pixels(line, left, baseline, scale_x, scale_y));
+    }
+    pixels
+}
+
+fn line_pixels(text: &str, left: f32, bottom: f32, scale_x: f32, scale_y: f32) -> Vec<Pixel> {
+    let mut pixels = Vec::new();
     let mut x = left;
     for character in text.chars() {
-        if character == '\n' {
-            x = left;
-            continue;
-        }
         let glyph = glyph(character).unwrap_or_else(|| glyph('?').expect("the font has a question mark"));
         for (row, bits) in glyph.iter().enumerate() {
             for column in 0..3 {
@@ -132,7 +139,8 @@ mod tests {
     #[test]
     fn the_pixels_stay_inside_the_screen_for_a_long_line() {
         let line = "physics 100 hz - 1234.5 s simulated - body 0.00 m - no stage yet";
-        let (left, bottom, scale_x, scale_y) = crate::render::text_layout(1600.0, 720.0, line.chars().count());
+        let (left, bottom, scale_x, scale_y) =
+            crate::render::text_layout(778.0, 360.0, line.chars().count(), 1);
         let pixels = pixels(line, left, bottom, scale_x, scale_y);
         assert!(pixels.iter().all(|pixel| pixel.x >= -1.0 && pixel.x + pixel.size_x <= 1.0), "x stays on screen");
         assert!(pixels.iter().all(|pixel| pixel.y >= -1.0 && pixel.y + pixel.size_y <= 1.0), "y stays on screen");
@@ -145,6 +153,37 @@ mod tests {
         assert_eq!(two.len(), one.len() * 2);
         let moved = two.iter().filter(|pixel| pixel.x >= 0.4).count();
         assert_eq!(moved, one.len(), "the second letter starts four pixels along");
+    }
+
+    /// A glyph as a 5-row by 3-column grid of lit pixels, which is what the GPU ends up drawing.
+    fn rows(text: &str) -> Vec<[bool; 3]> {
+        let mut grid = vec![[false; 3]; 5];
+        for pixel in pixels(text, 0.0, 0.0, 1.0, 1.0) {
+            let row = (4.0 - pixel.y).round();
+            let column = pixel.x.round();
+            if (0.0..5.0).contains(&row) && (0.0..3.0).contains(&column) {
+                grid[row as usize][column as usize] = true;
+            }
+        }
+        grid
+    }
+
+    #[test]
+    fn a_glyph_keeps_its_horizontal_strokes() {
+        // 'H' is two uprights and a middle bar. If the bar is missing the glyph has turned into vertical bars, which
+        // is what the phone showed: the rows were drawn touching each other and the bar was swallowed.
+        assert_eq!(
+            rows("H"),
+            vec![[true, false, true], [true, false, true], [true, true, true], [true, false, true], [true, false, true]]
+        );
+        // 'E' is a bar at the top, middle and bottom.
+        assert_eq!(
+            rows("E"),
+            vec![[true, true, true], [true, false, false], [true, true, true], [true, false, false], [true, true, true]]
+        );
+        // 'T' is a top bar with one stem: a glyph with no horizontal stroke would draw as a single column.
+        assert_eq!(rows("T")[0], [true, true, true]);
+        assert_eq!(rows("T")[4], [false, true, false]);
     }
 
     #[test]

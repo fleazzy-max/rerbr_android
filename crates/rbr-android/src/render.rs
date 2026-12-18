@@ -23,13 +23,13 @@ pub fn draw_distance(level: quality::Quality) -> f32 {
 /// A glyph pixel must come out square on the screen. NDC spans the same two units across and down, so on a 16:9 screen
 /// one NDC unit is 1.78 times as many pixels across as down; x is scaled by `height / width` to cancel that. The line
 /// is 24 pixels tall whatever the surface is, which is readable on a 720-wide phone and does not grow with the screen.
-pub fn text_layout(width: f32, height: f32, characters: usize) -> (f32, f32, f32, f32) {
+pub fn text_layout(width: f32, height: f32, characters: usize, lines: usize) -> (f32, f32, f32, f32) {
     let (width, height) = (width.max(1.0), height.max(1.0));
     let margin = 12.0;
-    // A glyph is four pixels wide with its gap and five tall, so a line of `characters` is `4 * characters` pixels
-    // across at a pixel size of one. The pixel size is the smaller of "16 pixels tall" and "the line fits the width":
-    // a long line shrinks rather than running off the screen, which is what it did before this.
-    let by_height = 16.0;
+    // A glyph is four pixels wide with its gap and six tall with the line gap, so `characters` is `4 * characters`
+    // pixels across and `lines` is `6 * lines` pixels down, at a pixel size of one. The pixel size is the smaller of
+    // "8 pixels, which is small and still has a gap between strokes" and "the line fits the width".
+    let by_height = ((height - 2.0 * margin) / (6.0 * lines.max(1) as f32)).min(8.0);
     let by_width = if characters == 0 { by_height } else { (width - 2.0 * margin) / (4.0 * characters as f32) };
     let pixel = by_height.min(by_width).max(1.0);
     // A pixel must be square on the screen: NDC spans the same two units both ways, so the two scales differ by the
@@ -345,13 +345,19 @@ impl Scene {
     pub fn set_status(&mut self, queue: &wgpu::Queue, text: &str) {
         // A glyph pixel must be square on the screen, and NDC is not square: the height spans the same 2 units as the
         // width over fewer pixels, so x is scaled by height/width. 24 pixels of text is readable on a 720-wide phone.
+        let lines = text.lines().count().max(1);
+        let characters = text.lines().map(|line| line.chars().count()).max().unwrap_or(0);
+        // The surface's size, not the screen's: the render scale makes them differ, and using the screen's stretched
+        // the text to the wrong aspect.
         let (left, bottom, scale_x, scale_y) =
-            text_layout(self.width as f32, self.height as f32, text.chars().count());
+            text_layout(self.width as f32, self.height as f32, characters, lines);
         let pixels = crate::text::pixels(text, left, bottom, scale_x, scale_y);
         let mut vertices = Vec::with_capacity(pixels.len() * 6);
         for pixel in pixels {
-            let (x0, y0) = (pixel.x, pixel.y);
-            let (x1, y1) = (pixel.x + pixel.size_x, pixel.y + pixel.size_y);
+            // Each lit pixel is drawn at 80% of its cell, centred: without the gap a row of pixels touches the row
+            // above and below, and every glyph turns into a vertical bar with its horizontal strokes swallowed.
+            let (x0, y0) = (pixel.x + pixel.size_x * 0.1, pixel.y + pixel.size_y * 0.1);
+            let (x1, y1) = (pixel.x + pixel.size_x * 0.9, pixel.y + pixel.size_y * 0.9);
             let colour = [0.95, 0.94, 0.96];
             for (x, y) in [(x0, y0), (x1, y0), (x1, y1), (x0, y0), (x1, y1), (x0, y1)] {
                 vertices.push(Vertex { position: [x, y, 0.0], colour });
@@ -601,15 +607,16 @@ mod tests {
     fn the_text_pixels_come_out_square_on_the_screen() {
         // On a 16:9 screen a square glyph pixel must be 1.78 times as wide in NDC as it is tall, because NDC is not
         // square: this is the check that the line does not look squashed.
-        let line = "physics 100 hz - 1234.5 s simulated - body 0.00 m - no stage yet";
-        let characters = line.chars().count();
-        let (left, bottom, scale_x, scale_y) = text_layout(1600.0, 720.0, characters);
-        assert!((scale_x * 1600.0 - scale_y * 720.0).abs() < 1e-3, "a pixel is square in screen pixels");
-        assert!(left > -1.0 && bottom > -1.0, "the line starts inside the screen");
-        // The whole line fits across: four pixels per character, none of them past the right edge.
+        let line = "physics 100 hz - 1234.5 s\nbody 0.00 m - no stage yet";
+        let characters = line.lines().map(|line| line.chars().count()).max().unwrap_or(0);
+        let lines = line.lines().count();
+        let (left, bottom, scale_x, scale_y) = text_layout(778.0, 360.0, characters, lines);
+        assert!((scale_x * 778.0 - scale_y * 360.0).abs() < 1e-3, "a pixel is square in surface pixels");
+        assert!(left > -1.0 && bottom > -1.0, "the line starts inside the surface");
+        // The whole line fits across, and the text is small: eight surface pixels a stroke at most.
         let right = left + 4.0 * characters as f32 * scale_x;
-        assert!(right < 1.0, "the line ends inside the screen: {right}");
-        assert!(scale_y * 720.0 / 2.0 <= 16.0 + 1e-3, "the line is no taller than 16 pixels");
+        assert!(right < 1.0, "the line ends inside the surface: {right}");
+        assert!(scale_y * 360.0 / 2.0 <= 8.0 + 1e-3, "a glyph pixel is no bigger than 8 surface pixels");
     }
 
     #[test]
