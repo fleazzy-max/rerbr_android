@@ -101,8 +101,7 @@ jobs:
             echo "DEBUG_KEYSTORE=$RUNNER_TEMP/debug.p12" >> "$GITHUB_ENV"
             echo "signing with the repository's fixed debug key"
           else
-            echo "::warning title=No fixed debug key::DEBUG_KEYSTORE_B64 is not set, so this APK is signed with a key"\
-" the runner made up and will not install over the last one. Add the three secrets named in PORTING.md."
+            echo "::warning title=No fixed debug key::DEBUG_KEYSTORE_B64 is not set, so this APK is signed with a key the runner made up and will not install over the last one. Add the three secrets named in PORTING.md."
           fi
 
       - name: Build the libraries
