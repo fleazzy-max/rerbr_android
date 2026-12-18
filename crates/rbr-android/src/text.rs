@@ -102,7 +102,7 @@ pub fn pixels(text: &str, left: f32, bottom: f32, scale_x: f32, scale_y: f32) ->
                         // Row 0 is the top of the glyph, and NDC counts up from the bottom.
                         y: bottom + (4 - row) as f32 * scale_y,
                         size_x: scale_x,
-                        size_y,
+                        size_y: scale_y,
                     });
                 }
             }
