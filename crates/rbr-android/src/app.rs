@@ -57,6 +57,7 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
     let data = app.internal_data_path().unwrap_or_else(std::env::temp_dir);
     let private_logs = data.join("logs");
     let shared_logs = app.external_data_path().as_deref().and_then(paths::log_dir);
+    let shared_settings = app.external_data_path().as_deref().and_then(paths::settings_file);
     let files = logging::init(&private_logs, shared_logs.as_deref());
     logging::install_panic_hook();
     if let Some(file) = files.shared.as_ref().or(files.private.as_ref()) {
@@ -90,7 +91,7 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
         app: Some(app),
         log,
         data: data.clone(),
-        settings: settings_paths(&data, shared_logs.as_deref()),
+        settings: settings_paths(&data, shared_settings.as_deref()),
         ..Shell::default()
     };
     let settings_text = shell.settings_text();
@@ -158,10 +159,13 @@ fn fit(size: winit::dpi::PhysicalSize<u32>, quality: quality::Quality, max_dimen
     quality::fit_within(width, height, max_dimension)
 }
 
-/// Where `settings.txt` may be, best first: beside the shared log, then the app's own folder.
-fn settings_paths(data: &std::path::Path, shared_logs: Option<&std::path::Path>) -> Vec<PathBuf> {
-    shared_logs
-        .map(|logs| logs.parent().unwrap_or(logs).join("settings.txt"))
+/// Where `settings.txt` may be, best first: the media folder, then the app's own folder.
+///
+/// The shared path is passed in whole. Taking it from the log folder's parent is what moved the settings into `rbr/`
+/// when the logs moved there, and the game then looked in `rbr/rbr`.
+fn settings_paths(data: &std::path::Path, shared_settings: Option<&std::path::Path>) -> Vec<PathBuf> {
+    shared_settings
+        .map(std::path::Path::to_path_buf)
         .into_iter()
         .chain([data.join("settings.txt")])
         .collect()
@@ -227,6 +231,8 @@ struct Gpu {
     presented: u32,
     /// The scene, made once the surface exists.
     scene: Option<render::Scene>,
+    /// Set when the scene could not be made, so the failure is said once and not every frame.
+    scene_failed: bool,
     last_frame: Option<Instant>,
 }
 
@@ -386,6 +392,7 @@ impl Shell {
             frames: perf::FrameTimes::default(),
             presented: 0,
             scene: None,
+            scene_failed: false,
             last_frame: None,
         });
         self.redraw();
@@ -435,7 +442,13 @@ impl Shell {
     /// file — `Android/media/dev.rerbr.android/rbr`, which no permission is needed to read.
     fn game_folder(&self) -> Option<PathBuf> {
         let chosen = self.settings_text().and_then(|text| settings::value(&text, "game").map(PathBuf::from));
-        chosen.or_else(|| self.settings.first()?.parent().map(|dir| dir.join("rbr")))
+        // Where the installer puts it, whether or not settings.txt says so: an install made before a settings file
+        // existed, or after one was lost, is found again without being moved or reinstalled.
+        let installed = self.app.as_ref().and_then(|app| app.external_data_path()).and_then(|path| paths::game_dir(&path));
+        chosen
+            .filter(|dir| dir.is_dir())
+            .or_else(|| installed.filter(|dir| dir.is_dir()))
+            .or_else(|| self.settings.first()?.parent().map(|dir| dir.join("rbr")))
     }
 
     /// Says whether the game files are there, and asks for the folder when they are not: once per resume.
@@ -558,7 +571,7 @@ impl Shell {
         };
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("scene") });
-        if gpu.scene.is_none() {
+        if gpu.scene.is_none() && !self.scene_failed {
             logging::info(&format!(
                 "scene: {}x{}, draw distance {} m, textures up to {} px",
                 gpu.config.width,
@@ -566,13 +579,30 @@ impl Shell {
                 render::draw_distance(gpu.quality),
                 gpu.max_dimension
             ));
-            gpu.scene = Some(render::Scene::new(
-                &gpu.device,
-                gpu.config.format,
-                gpu.config.width,
-                gpu.config.height,
-                render::draw_distance(gpu.quality),
-            ));
+            // wgpu panics on a validation error, and a panic here would kill the process with a blank screen. The
+            // scene is built inside a catch, and a failure is said on screen instead.
+            let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                render::Scene::new(
+                    &gpu.device,
+                    gpu.config.format,
+                    gpu.config.width,
+                    gpu.config.height,
+                    render::draw_distance(gpu.quality),
+                )
+            }));
+            match built {
+                Ok(scene) => gpu.scene = Some(scene),
+                Err(_) => {
+                    self.scene_failed = true;
+                    logging::error("scene: the renderer could not be set up; the panic is above in this log");
+                    if let Some(app) = self.app.clone() {
+                        let text = ui::message("The renderer", "could not be set up on this phone", self.log.as_deref());
+                        if !ui::show(&app, &text) {
+                            logging::error("scene: the message could not be shown");
+                        }
+                    }
+                }
+            }
         }
         if let Some(scene) = &mut gpu.scene {
             scene.set_size(&gpu.device, gpu.config.width, gpu.config.height);

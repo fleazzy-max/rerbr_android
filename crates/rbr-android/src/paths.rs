@@ -21,10 +21,22 @@ pub fn shared_media_dir(external_files: &Path) -> Option<PathBuf> {
     Some(android.join("media").join(package.file_name()?))
 }
 
-/// The folder the logs are kept in: `Android/media/<package>/rbr/logs`, inside the app's media folder so a file
-/// manager can open it and it needs no permission. It is beside the installed game, not inside it.
+/// The folder the installer puts the game in: `Android/media/<package>/rbr`. Read from, never moved by the app.
+pub fn game_dir(external_files: &Path) -> Option<PathBuf> {
+    Some(shared_media_dir(external_files)?.join("rbr"))
+}
+
+/// The shared `settings.txt`: beside the game folder, in the media folder itself.
+///
+/// It is **not** derived from the log folder. Deriving it from there is what put the settings inside `rbr/` and then
+/// made the game look in `rbr/rbr`: one folder changed and two others moved with it.
+pub fn settings_file(external_files: &Path) -> Option<PathBuf> {
+    Some(shared_media_dir(external_files)?.join("settings.txt"))
+}
+
+/// The logs: inside the game folder, in `logs`, so a file manager can open them and a reinstall keeps them.
 pub fn log_dir(external_files: &Path) -> Option<PathBuf> {
-    Some(shared_media_dir(external_files)?.join("rbr").join("logs"))
+    Some(game_dir(external_files)?.join("logs"))
 }
 
 #[cfg(test)]
@@ -57,6 +69,26 @@ mod tests {
             Some(PathBuf::from("/storage/emulated/0/Android/media/dev.rerbr.android/rbr/logs"))
         );
         assert_eq!(log_dir(Path::new("/data/local/tmp")), None);
+    }
+
+    #[test]
+    fn the_three_folders_are_where_they_say_and_the_logs_cannot_move_the_game() {
+        let external = Path::new("/storage/emulated/0/Android/data/dev.rerbr.android/files");
+        let game = game_dir(external).expect("the game folder");
+        assert_eq!(game, PathBuf::from("/storage/emulated/0/Android/media/dev.rerbr.android/rbr"));
+        assert_eq!(
+            log_dir(external),
+            Some(PathBuf::from("/storage/emulated/0/Android/media/dev.rerbr.android/rbr/logs"))
+        );
+        assert_eq!(
+            settings_file(external),
+            Some(PathBuf::from("/storage/emulated/0/Android/media/dev.rerbr.android/settings.txt"))
+        );
+        // The settings belong beside the game folder, never inside it: inside is what produced `rbr/rbr`.
+        assert_eq!(settings_file(external).expect("settings").parent(), game.parent());
+        // The logs are the only thing inside the game folder, and nothing may put the game inside the logs.
+        assert_eq!(log_dir(external).expect("logs").parent(), Some(game.as_path()));
+        assert_ne!(log_dir(external).expect("logs"), Some(game));
     }
 
     #[test]

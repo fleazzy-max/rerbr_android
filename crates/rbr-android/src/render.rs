@@ -31,6 +31,13 @@ pub fn text_layout(width: f32, height: f32) -> (f32, f32, f32, f32) {
     (-1.0 + 2.0 * margin / width, -1.0 + 2.0 * margin / height, scale_x, scale_y)
 }
 
+/// The shader's entry points, named once. A pipeline that names one the shader lacks panics inside wgpu, on the phone,
+/// where nobody can read it — which is what happened: the text pipeline named `vs_screen` and the shader had no such
+/// function.
+const VS_SCENE: &str = "vs_main";
+const VS_SCREEN: &str = "vs_screen";
+const FS: &str = "fs_main";
+
 /// How many vertices the text may use: a 60-character line is about 3000.
 const OVERLAY_VERTICES: usize = 8192;
 
@@ -75,6 +82,14 @@ struct Out {
 fn vs_main(in: In) -> Out {
     var out: Out;
     out.clip = camera.view_proj * vec4<f32>(in.position, 1.0);
+    out.colour = in.colour;
+    return out;
+}
+
+@vertex
+fn vs_screen(in: In) -> Out {
+    var out: Out;
+    out.clip = vec4<f32>(in.position.xy, 0.0, 1.0);
     out.colour = in.colour;
     return out;
 }
@@ -208,13 +223,13 @@ impl Scene {
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &module,
-                entry_point: Some("vs_main"),
+                entry_point: Some(VS_SCENE),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 buffers: &[Some(LAYOUT)],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &module,
-                entry_point: Some("fs_main"),
+                entry_point: Some(FS),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
@@ -244,13 +259,13 @@ impl Scene {
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &module,
-                entry_point: Some("vs_screen"),
+                entry_point: Some(VS_SCREEN),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 buffers: &[Some(LAYOUT)],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &module,
-                entry_point: Some("fs_main"),
+                entry_point: Some(FS),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
@@ -534,6 +549,16 @@ mod tests {
         let w = view_proj[3][3];
         let z = view_proj[2][3];
         assert!(z > w, "five metres away is past a one-metre far plane");
+    }
+
+    #[test]
+    fn every_entry_point_a_pipeline_names_exists_in_the_shader() {
+        for entry in [VS_SCENE, VS_SCREEN, FS] {
+            assert!(
+                SHADER.contains(&format!("fn {entry}(")),
+                "{entry} is named by a pipeline but is not a function in the shader"
+            );
+        }
     }
 
     #[test]

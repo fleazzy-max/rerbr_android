@@ -104,6 +104,11 @@ jobs:
             echo "::warning title=No fixed debug key::DEBUG_KEYSTORE_B64 is not set, so this APK is signed with a key the runner made up and will not install over the last one. Add the three secrets named in PORTING.md."
           fi
 
+      - name: The host tests
+        run: |
+          set -euo pipefail
+          cargo test -p rbr-android --no-fail-fast 2>&1 | tail -40
+
       - name: Build the libraries
         run: |
           set -euo pipefail
