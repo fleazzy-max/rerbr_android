@@ -10,6 +10,8 @@ use android_activity::AndroidApp;
 /// The class is looked up through the activity's loader, never with `FindClass`: see [`class`].
 const CLASS: &str = "dev/rerbr/android/Errors";
 const SHOW: &str = "(Landroid/app/Activity;Ljava/lang/String;)V";
+/// `Overlay.show` and `Overlay.status`: they answer whether the text got there, so a failure is not silent.
+const OVERLAY: &str = "(Landroid/app/Activity;Ljava/lang/String;)Z";
 
 /// Shows `text` over the activity; its Close button finishes the activity, which ends the loop and the process.
 ///
@@ -39,6 +41,8 @@ fn class<'a>(
     name: &str,
 ) -> Option<jni::objects::JClass<'a>> {
     let loader = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[]).ok()?.l().ok()?;
+    // A class the loader cannot find throws, and that exception would poison every later call on this thread.
+    clear_exception(env, name);
     let name = env.new_string(name).ok()?;
     let found = env
         .call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[(&name).into()])
@@ -46,6 +50,19 @@ fn class<'a>(
         .l()
         .ok()?;
     Some(jni::objects::JClass::from(found))
+}
+
+/// Clears a Java exception a failed call left pending, and says so in the log.
+///
+/// A pending exception makes every later JNI call on the thread fail, which is how one broken overlay call took the
+/// frame-rate line down with it: the exception has to be cleared or the thread is poisoned for good.
+fn clear_exception(env: &mut jni::JNIEnv, what: &str) {
+    if env.exception_check().unwrap_or(false) {
+        logging::error(&format!("jni: {what} threw; the exception is cleared so the next call can work"));
+        if let Err(e) = env.exception_clear() {
+            logging::error(&format!("jni: the exception could not be cleared: {e}"));
+        }
+    }
 }
 
 fn call(app: &AndroidApp, method: &str, text: &str) -> bool {
@@ -86,7 +103,11 @@ pub fn overlay(app: &AndroidApp, text: &str) -> bool {
     };
     let text: jni::objects::JObject = text.into();
     let args = [jni::objects::JValue::Object(&activity), jni::objects::JValue::Object(&text)];
-    env.call_static_method(&class, "show", SHOW, &args).is_ok()
+    let shown = env.call_static_method(&class, "show", OVERLAY, &args).is_ok();
+    if !shown {
+        clear_exception(&mut env, "Overlay.show");
+    }
+    shown
 }
 
 /// Sets the status line at the bottom: what the game is doing, in words, while it does it.
@@ -106,7 +127,11 @@ pub fn status(app: &AndroidApp, text: &str) -> bool {
     };
     let text: jni::objects::JObject = text.into();
     let args = [jni::objects::JValue::Object(&activity), jni::objects::JValue::Object(&text)];
-    env.call_static_method(&class, "status", SHOW, &args).is_ok()
+    let shown = env.call_static_method(&class, "status", OVERLAY, &args).is_ok();
+    if !shown {
+        clear_exception(&mut env, "Overlay.status");
+    }
+    shown
 }
 
 /// The process's proportional set size in bytes (`Overlay.memory`); 0 when the phone does not say.

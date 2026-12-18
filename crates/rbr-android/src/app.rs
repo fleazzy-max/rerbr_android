@@ -199,6 +199,8 @@ struct Shell {
     last_frame: Option<Instant>,
     /// When the status line was last written.
     status_at: Option<Instant>,
+    /// Whether the overlay's failure has already been reported, so the report is shown once and not every frame.
+    overlay_reported: bool,
     /// The log a failure points at.
     log: Option<PathBuf>,
     /// A startup failure is said once, not on every resume that retries.
@@ -596,6 +598,7 @@ impl Shell {
             return;
         }
         self.status_at = Some(now);
+        let presented = self.gpu.as_ref().map_or(0, |gpu| gpu.presented);
         let line = format!(
             "physics {} Hz · {:.1} s simulated · body {:.2} m · no stage yet",
             sim::HZ,
@@ -603,10 +606,27 @@ impl Shell {
             self.body.height
         );
         logging::info(&format!("physics: {} steps, body {:.2} m", self.clock.steps(), self.body.height));
-        if let Some(app) = &self.app {
-            if !ui::status(app, &line) {
-                logging::error("status: the line could not be shown");
-            }
+        // Not before a frame has been presented: the activity's content view is not ready to take a child until the
+        // surface exists, and a throw there poisons the thread's JNI calls for the rest of the run.
+        if presented == 0 {
+            return;
+        }
+        let Some(app) = self.app.clone() else { return };
+        if !ui::status(&app, &line) {
+            self.report_overlay(&app, "the status line");
+        }
+    }
+
+    /// Says on screen that the overlay could not be shown, once, with the reason: a missing line must not be silent.
+    fn report_overlay(&mut self, app: &android_activity::AndroidApp, what: &str) {
+        logging::error(&format!("overlay: {what} could not be shown"));
+        if self.overlay_reported {
+            return;
+        }
+        self.overlay_reported = true;
+        let text = ui::message(what, "could not be shown on this phone", self.log.as_deref());
+        if !ui::show(app, &text) {
+            logging::error("overlay: the report itself could not be shown");
         }
     }
 
@@ -636,7 +656,7 @@ impl Shell {
             line.push_str(&lists.line());
         }
         if !ui::overlay(&app, &line) {
-            logging::error("overlay: the line could not be shown");
+            self.report_overlay(&app, "the frame-rate line");
         }
     }
 
