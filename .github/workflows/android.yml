@@ -218,39 +218,7 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: |
-            adb install -r apk/app-x86_64-debug.apk
-            adb logcat -c
-            adb shell am start -W -n dev.rerbr.android/.StartActivity
-            sleep 5
-            adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
-            adb pull /sdcard/ui.xml ui.xml >/dev/null 2>&1 || true
-            point=$(grep -o 'text="Start game"[^/]*' ui.xml 2>/dev/null | grep -o 'bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' | head -1 | grep -o '[0-9]*,[0-9]*' | tr '\n' ' ')
-            echo "start button bounds: $point"
-            if [ -n "$point" ]; then
-              set -- $point
-              x1=${1%,*}; y1=${1#*,}; x2=${2%,*}; y2=${2#*,}
-              adb shell input tap $(( (x1 + x2) / 2 )) $(( (y1 + y2) / 2 ))
-              echo "tapped Start game"
-            else
-              echo "::warning title=Start game not found::the launcher offered no Start game button, so the game itself was not started"
-            fi
-            sleep 25
-            adb logcat -d > logcat.txt
-            adb exec-out screencap -p > screen.png || true
-            adb shell pidof dev.rerbr.android || true
-            echo "== our lines"
-            grep -E "ReRBR|physics:|scene:|game files:" logcat.txt | tail -30 || true
-            if grep -qE "PANIC at|FATAL EXCEPTION" logcat.txt; then
-              echo "::error title=Crash::the app crashed; the lines are below"
-              grep -E -B 2 -A 12 "PANIC at|FATAL EXCEPTION" logcat.txt | head -60
-              exit 1
-            fi
-            if ! grep -qE "scene:|physics:" logcat.txt; then
-              echo "::error title=Nothing ran::the game logged neither a scene line nor a physics line"
-              exit 1
-            fi
-            echo "no crash, and the game is running"
+          script: sh ci/emulator-test.sh
 
       - name: Keep the log and the screen either way
         if: always()
