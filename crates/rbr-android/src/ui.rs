@@ -5,6 +5,8 @@
 
 use android_activity::AndroidApp;
 
+use crate::logging;
+
 /// The Java class, and the signature both of its methods take.
 ///
 /// The class is looked up through the activity's loader, never with `FindClass`: see [`class`].
