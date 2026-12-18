@@ -92,6 +92,19 @@ jobs:
           fi
           echo "$HOME/gradle-$GRADLE_VERSION/bin" >> "$GITHUB_PATH"
 
+      - name: The one debug key, when the repository has it
+        env:
+          KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/debug.p12"
+            echo "DEBUG_KEYSTORE=$RUNNER_TEMP/debug.p12" >> "$GITHUB_ENV"
+            echo "signing with the repository's fixed debug key"
+          else
+            echo "::warning title=No fixed debug key::DEBUG_KEYSTORE_B64 is not set, so this APK is signed with a key"\
+" the runner made up and will not install over the last one. Add the three secrets named in PORTING.md."
+          fi
+
       - name: Build the libraries
         run: |
           set -euo pipefail

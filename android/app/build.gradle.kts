@@ -4,6 +4,11 @@ plugins {
     id("com.android.application")
 }
 
+// One debug key for every build, when CI provides it: an APK signed with a different key cannot be installed over the
+// old one, and installing over is how the phone keeps its data. Without the variable the default debug key is used, so a
+// local build still works.
+val fixedKeystore: String? = System.getenv("DEBUG_KEYSTORE")
+
 android {
     namespace = "dev.rerbr.android"
     compileSdk = 35
@@ -26,6 +31,18 @@ android {
             reset()
             include("arm64-v8a", "armeabi-v7a")
             isUniversalApk = false
+        }
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            if (fixedKeystore != null) {
+                storeFile = file(fixedKeystore)
+                storePassword = System.getenv("DEBUG_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("DEBUG_KEYSTORE_ALIAS")
+                keyPassword = System.getenv("DEBUG_KEYSTORE_PASSWORD")
+                storeType = "PKCS12"
+            }
         }
     }
 
