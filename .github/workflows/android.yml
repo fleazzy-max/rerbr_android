@@ -20,9 +20,9 @@ env:
   NDK_VERSION: r27c
   CARGO_NDK_VERSION: 4.1.2
   GRADLE_VERSION: 8.11.1
-  # arm64 only: the physics engine reserves four gigabytes of address space (rbr-physics/src/mem/pages.rs), which a
-  # 32-bit process cannot have. The baseline phones (A04e, S22) are 64-bit.
-  ABIS: arm64-v8a
+  # arm64 for the phones and x86_64 for the emulator: the physics engine reserves four gigabytes of address space
+  # (rbr-physics/src/mem/pages.rs), which a 32-bit process cannot have, so there is no 32-bit ARM build.
+  ABIS: arm64-v8a x86_64
   # Vulkan 1.0 is API 24, the lowest this is written against.
   API_LEVEL: "24"
 
@@ -36,7 +36,7 @@ jobs:
       - name: Rust 1.97.1 and the Android targets
         uses: dtolnay/rust-toolchain@1.97.1
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android,x86_64-linux-android
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -112,7 +112,7 @@ jobs:
       - name: Build the libraries
         run: |
           set -euo pipefail
-          cargo ndk -t arm64-v8a -P "$API_LEVEL" -o android/app/src/main/jniLibs build -p rbr-android
+          cargo ndk -t arm64-v8a -t x86_64 -P "$API_LEVEL" -o android/app/src/main/jniLibs build -p rbr-android
           ls -lh android/app/src/main/jniLibs/*/librbr_android.so
 
       # The APK carries the stripped library (118 MB becomes 14 MB); the symbols stay beside it, for reading a
@@ -186,4 +186,77 @@ jobs:
           name: rerbr-android-debug-symbols
           path: librbr_android-*-unstripped.so.gz
           if-no-files-found: error
+          retention-days: 7
+
+  # The emulator is the only place a build runs before the phone, and the check that catches what the compiler cannot:
+  # a wgpu validation panic, a missing shader entry point, a crash in the first frame. It boots an x86_64 device,
+  # installs the x86_64 APK, starts the game, and fails the run on a crash rather than warning about one.
+  emulator:
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rerbr-android-debug-apk
+          path: apk
+
+      - name: Let the emulator use the machine's virtualisation
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Boot it, install, start the game, read the log
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            adb install -r apk/app-x86_64-debug.apk
+            adb logcat -c
+            adb shell am start -W -n dev.rerbr.android/.StartActivity
+            sleep 5
+            adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
+            adb pull /sdcard/ui.xml ui.xml >/dev/null 2>&1 || true
+            point=$(grep -o 'text="Start game"[^/]*' ui.xml 2>/dev/null | grep -o 'bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' | head -1 | grep -o '[0-9]*,[0-9]*' | tr '\n' ' ')
+            echo "start button bounds: $point"
+            if [ -n "$point" ]; then
+              set -- $point
+              x1=${1%,*}; y1=${1#*,}; x2=${2%,*}; y2=${2#*,}
+              adb shell input tap $(( (x1 + x2) / 2 )) $(( (y1 + y2) / 2 ))
+              echo "tapped Start game"
+            else
+              echo "::warning title=Start game not found::the launcher offered no Start game button, so the game itself was not started"
+            fi
+            sleep 25
+            adb logcat -d > logcat.txt
+            adb exec-out screencap -p > screen.png || true
+            adb shell pidof dev.rerbr.android || true
+            echo "== our lines"
+            grep -E "ReRBR|physics:|scene:|game files:" logcat.txt | tail -30 || true
+            if grep -qE "PANIC at|FATAL EXCEPTION" logcat.txt; then
+              echo "::error title=Crash::the app crashed; the lines are below"
+              grep -E -B 2 -A 12 "PANIC at|FATAL EXCEPTION" logcat.txt | head -60
+              exit 1
+            fi
+            if ! grep -qE "scene:|physics:" logcat.txt; then
+              echo "::error title=Nothing ran::the game logged neither a scene line nor a physics line"
+              exit 1
+            fi
+            echo "no crash, and the game is running"
+
+      - name: Keep the log and the screen either way
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-logcat
+          path: |
+            logcat.txt
+            screen.png
+            ui.xml
+          if-no-files-found: warn
           retention-days: 7

@@ -29,7 +29,9 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a")
+            // arm64 for the phones, x86_64 for the emulator the CI runs: the physics engine needs a 64-bit address
+            // space, so 32-bit ARM can never be built and an APK for it would only be a broken download.
+            include("arm64-v8a", "x86_64")
             isUniversalApk = false
         }
     }
