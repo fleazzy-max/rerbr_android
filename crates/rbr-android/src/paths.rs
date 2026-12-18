@@ -88,7 +88,7 @@ mod tests {
         assert_eq!(settings_file(external).expect("settings").parent(), game.parent());
         // The logs are the only thing inside the game folder, and nothing may put the game inside the logs.
         assert_eq!(log_dir(external).expect("logs").parent(), Some(game.as_path()));
-        assert_ne!(log_dir(external).expect("logs"), Some(game));
+        assert_ne!(log_dir(external).expect("logs"), game);
     }
 
     #[test]

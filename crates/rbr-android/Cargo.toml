@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 # The game's own formats, on every target: the car and stage lists are INI files this workspace crate already reads,
 # and the host tests read them too.
 [dependencies]
+bytemuck = { version = "1", features = ["derive"] }
 rbr-formats = { path = "../rbr-formats" }
 # The game's physics, in process: an Android app cannot start the standalone binary as a child.
 rbr-physics = { path = "../rbr-physics" }
@@ -26,5 +27,4 @@ libc = "0.2"
 jni = "0.21"
 winit = { version = "0.30", features = ["android-native-activity"] }
 wgpu = "30"
-bytemuck = { version = "1", features = ["derive"] }
 futures-executor = "0.3"
