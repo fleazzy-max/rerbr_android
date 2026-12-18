@@ -105,7 +105,7 @@ fn line_pixels(text: &str, left: f32, bottom: f32, scale_x: f32, scale_y: f32) -
             for column in 0..3 {
                 if bits & (1 << (2 - column)) != 0 {
                     pixels.push(Pixel {
-                        x,
+                        x: x + column as f32 * scale_x,
                         // Row 0 is the top of the glyph, and NDC counts up from the bottom.
                         y: bottom + (4 - row) as f32 * scale_y,
                         size_x: scale_x,
