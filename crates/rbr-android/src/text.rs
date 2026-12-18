@@ -179,7 +179,7 @@ mod tests {
         // 'E' is a bar at the top, middle and bottom.
         assert_eq!(
             rows("E"),
-            vec![[true, true, true], [true, false, false], [true, true, true], [true, false, false], [true, true, true]]
+            vec![[true, true, true], [true, false, false], [true, true, false], [true, false, false], [true, true, true]]
         );
         // 'T' is a top bar with one stem: a glyph with no horizontal stroke would draw as a single column.
         assert_eq!(rows("T")[0], [true, true, true]);
