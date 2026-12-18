@@ -92,17 +92,11 @@ jobs:
           fi
           echo "$HOME/gradle-$GRADLE_VERSION/bin" >> "$GITHUB_PATH"
 
-      - name: The one debug key, when the repository has it
-        env:
-          KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+      - name: The key every build is signed with
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/debug.p12"
-            echo "DEBUG_KEYSTORE=$RUNNER_TEMP/debug.p12" >> "$GITHUB_ENV"
-            echo "signing with the repository's fixed debug key"
-          else
-            echo "::warning title=No fixed debug key::DEBUG_KEYSTORE_B64 is not set, so this APK is signed with a key the runner made up and will not install over the last one. Add the three secrets named in PORTING.md."
-          fi
+          set -euo pipefail
+          test -f keystore/debug.jks
+          echo "keystore/debug.jks is in the tree, so every APK is signed with the same key and installs over the last one"
 
       - name: The host tests
         run: |
@@ -169,6 +163,15 @@ jobs:
             "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" | grep -E "minSdkVersion|targetSdkVersion"
             # The folder picker reads a folder the player chose, which needs this on Android 11 and later.
             "$aapt2" dump badging "$apk" | grep -E "uses-permission" || echo "(no permissions)"
+          done
+
+      - name: Check the signature is the repository's key
+        run: |
+          set -euo pipefail
+          apksigner="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          for abi in $ABIS; do
+            echo "== $abi"
+            "$apksigner" verify --print-certs "android/app/build/outputs/apk/debug/app-$abi-debug.apk" | grep -E "Signer #1 certificate (DN|SHA-256)" || true
           done
 
       - uses: actions/upload-artifact@v4

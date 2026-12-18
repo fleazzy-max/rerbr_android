@@ -4,10 +4,10 @@ plugins {
     id("com.android.application")
 }
 
-// One debug key for every build, when CI provides it: an APK signed with a different key cannot be installed over the
-// old one, and installing over is how the phone keeps its data. Without the variable the default debug key is used, so a
-// local build still works.
-val fixedKeystore: String? = System.getenv("DEBUG_KEYSTORE")
+// The one debug key, kept in the repository: every build is signed with it, so an APK installs over the last one and
+// the phone keeps its data. It is a debug key whose password is published here on purpose — a release key would never
+// live in the tree.
+val debugKeystore = rootProject.file("../keystore/debug.jks")
 
 android {
     namespace = "dev.rerbr.android"
@@ -38,12 +38,12 @@ android {
 
     signingConfigs {
         getByName("debug") {
-            if (fixedKeystore != null) {
-                storeFile = file(fixedKeystore)
-                storePassword = System.getenv("DEBUG_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("DEBUG_KEYSTORE_ALIAS")
-                keyPassword = System.getenv("DEBUG_KEYSTORE_PASSWORD")
-                storeType = "PKCS12"
+            if (debugKeystore.exists()) {
+                storeFile = debugKeystore
+                storePassword = "android"
+                keyAlias = "rbr"
+                keyPassword = "android"
+                storeType = "JKS"
             }
         }
     }
