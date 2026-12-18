@@ -201,6 +201,8 @@ struct Shell {
     status_at: Option<Instant>,
     /// Whether the overlay's failure has already been reported, so the report is shown once and not every frame.
     overlay_reported: bool,
+    /// The status line as it was last written, drawn by the renderer as well as the Java overlay.
+    status_line: String,
     /// The log a failure points at.
     log: Option<PathBuf>,
     /// A startup failure is said once, not on every resume that retries.
@@ -539,6 +541,7 @@ impl Shell {
     fn draw(&mut self) {
         self.advance_physics(Instant::now());
         let cube_height = self.body.height;
+        let status = self.status_line.clone();
         let background = clear_colour(self.shown);
         let (Some(window), Some(gpu)) = (&self.window, &mut self.gpu) else { return };
         let now = Instant::now();
@@ -575,7 +578,9 @@ impl Shell {
             scene.set_size(&gpu.device, gpu.config.width, gpu.config.height);
             scene.set_far(render::draw_distance(gpu.quality));
             scene.frame(&gpu.queue, cube_height);
+            scene.set_status(&gpu.queue, &status);
             scene.draw(&mut encoder, &view, background);
+            scene.draw_overlay(&mut encoder, &view);
         }
         gpu.queue.submit(Some(encoder.finish()));
         gpu.queue.present(frame);
@@ -612,11 +617,12 @@ impl Shell {
         self.status_at = Some(now);
         let presented = self.gpu.as_ref().map_or(0, |gpu| gpu.presented);
         let line = format!(
-            "physics {} Hz · {:.1} s simulated · body {:.2} m · no stage yet",
+            "physics {} Hz - {:.1} s simulated - body {:.2} m - no stage yet",
             sim::HZ,
             self.clock.simulated(),
             self.body.height
         );
+        self.status_line = line.clone();
         logging::info(&format!("physics: {} steps, body {:.2} m", self.clock.steps(), self.body.height));
         // Not before a frame has been presented: the activity's content view is not ready to take a child until the
         // surface exists, and a throw there poisons the thread's JNI calls for the rest of the run.

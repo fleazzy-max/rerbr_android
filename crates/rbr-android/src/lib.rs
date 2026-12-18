@@ -28,6 +28,8 @@ mod render;
 #[cfg(any(target_os = "android", test))]
 mod sim;
 #[cfg(any(target_os = "android", test))]
+mod text;
+#[cfg(any(target_os = "android", test))]
 mod touch;
 #[cfg(target_os = "android")]
 mod ui;

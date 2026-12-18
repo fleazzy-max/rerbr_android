@@ -18,6 +18,9 @@ pub fn draw_distance(level: quality::Quality) -> f32 {
     }
 }
 
+/// How many vertices the text may use: a 60-character line is about 3000.
+const OVERLAY_VERTICES: usize = 8192;
+
 /// The ground's cells a side: a cell is a metre, so the plane is `CELLS` metres across.
 const CELLS: u32 = 20;
 const DARK: [f32; 3] = [0.13, 0.12, 0.15];
@@ -127,6 +130,10 @@ fn normalise(v: [f32; 3]) -> [f32; 3] {
 /// The scene, and the GPU objects it needs. Rebuilt when the surface changes size.
 pub struct Scene {
     pipeline: wgpu::RenderPipeline,
+    /// Text drawn by the renderer: a View over a native surface gets erased by the next frame.
+    overlay_pipeline: wgpu::RenderPipeline,
+    overlay_vertices: wgpu::Buffer,
+    overlay_count: u32,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
@@ -219,6 +226,43 @@ impl Scene {
             cache: None,
         });
 
+        let overlay_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("text"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(LAYOUT)],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            // No depth: text is written last and must land on top of whatever is there.
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: Default::default(),
+            cache: None,
+        });
+        let overlay_vertices = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("text"),
+            size: (OVERLAY_VERTICES as u64) * std::mem::size_of::<Vertex>() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
         let (mut ground, mut ground_indices) = ground_plane();
         let cube_at = ground.len() as u64;
         ground.extend(cube(0.0));
@@ -237,6 +281,9 @@ impl Scene {
         let depth = depth_view(device, width, height);
         let mut scene = Self {
             pipeline,
+            overlay_pipeline,
+            overlay_vertices,
+            overlay_count: 0,
             vertices,
             indices,
             index_count: ground_indices.len() as u32,
@@ -250,6 +297,51 @@ impl Scene {
         };
         scene.set_size(device, width, height);
         scene
+    }
+
+    /// Puts `text` at the bottom of the screen, in the renderer's own font.
+    ///
+    /// Called at the same rate the line changes rather than every frame: the quads are built on the CPU, and a phone
+    /// at 30 fps should not spend its frame budget rebuilding text that has not changed.
+    pub fn set_status(&mut self, queue: &wgpu::Queue, text: &str) {
+        let pixels = crate::text::pixels(text, -0.98, -0.95, 0.022);
+        let mut vertices = Vec::with_capacity(pixels.len() * 6);
+        for pixel in pixels {
+            let (x0, y0, x1, y1) = (pixel.x, pixel.y, pixel.x + pixel.size, pixel.y + pixel.size);
+            let colour = [0.95, 0.94, 0.96];
+            for (x, y) in [(x0, y0), (x1, y0), (x1, y1), (x0, y0), (x1, y1), (x0, y1)] {
+                vertices.push(Vertex { position: [x, y, 0.0], colour });
+            }
+        }
+        let take = vertices.len().min(OVERLAY_VERTICES);
+        self.overlay_count = take as u32;
+        if take > 0 {
+            queue.write_buffer(&self.overlay_vertices, 0, bytemuck::cast_slice(&vertices[..take]));
+        }
+    }
+
+    /// Draws the text over whatever the scene pass left, without clearing it.
+    pub fn draw_overlay(&self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
+        if self.overlay_count == 0 {
+            return;
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("text"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: Default::default(),
+        });
+        pass.set_pipeline(&self.overlay_pipeline);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_vertex_buffer(0, self.overlay_vertices.slice(..));
+        pass.draw(0..self.overlay_count, 0..1);
     }
 
     /// The surface changed size, or the draw distance changed.
