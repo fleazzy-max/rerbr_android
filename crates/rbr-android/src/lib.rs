@@ -10,6 +10,8 @@
 //! workspace's desktop builds, tests and clippy runs are untouched.
 
 #[cfg(any(target_os = "android", test))]
+mod content;
+#[cfg(any(target_os = "android", test))]
 mod diag;
 #[cfg(any(target_os = "android", test))]
 mod game;
@@ -21,6 +23,8 @@ mod perf;
 mod quality;
 #[cfg(any(target_os = "android", test))]
 mod settings;
+#[cfg(any(target_os = "android", test))]
+mod sim;
 #[cfg(any(target_os = "android", test))]
 mod touch;
 #[cfg(target_os = "android")]

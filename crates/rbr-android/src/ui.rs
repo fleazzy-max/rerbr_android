@@ -89,6 +89,26 @@ pub fn overlay(app: &AndroidApp, text: &str) -> bool {
     env.call_static_method(&class, "show", SHOW, &args).is_ok()
 }
 
+/// Sets the status line at the bottom: what the game is doing, in words, while it does it.
+pub fn status(app: &AndroidApp, text: &str) -> bool {
+    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }) else {
+        return false;
+    };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return false;
+    };
+    let activity = unsafe { jni::objects::JObject::from_raw(app.activity_as_ptr().cast()) };
+    let Some(class) = class(&mut env, &activity, "dev/rerbr/android/Overlay") else {
+        return false;
+    };
+    let Ok(text) = env.new_string(text) else {
+        return false;
+    };
+    let text: jni::objects::JObject = text.into();
+    let args = [jni::objects::JValue::Object(&activity), jni::objects::JValue::Object(&text)];
+    env.call_static_method(&class, "status", SHOW, &args).is_ok()
+}
+
 /// The process's proportional set size in bytes (`Overlay.memory`); 0 when the phone does not say.
 pub fn memory(app: &AndroidApp) -> u64 {
     let Ok(vm) = (unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }) else {

@@ -2435,6 +2435,7 @@ dependencies = [
  "jni 0.21.1",
  "libc",
  "rbr-formats",
+ "rbr-physics",
  "wgpu",
  "winit",
 ]

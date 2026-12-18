@@ -17,7 +17,10 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::platform::android::EventLoopBuilderExtAndroid;
 use winit::window::{Window, WindowId};
 
-use crate::{crash, game, logging, paths, perf, quality, settings, touch, ui};
+use crate::{content, crash, game, logging, paths, perf, quality, settings, sim, touch, ui};
+
+/// How often the status line is rewritten: often enough to be live, rarely enough not to cost a JNI call a frame.
+const STATUS_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// How often the frame rate and the memory on the overlay are refreshed.
 const HUD_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
@@ -179,6 +182,8 @@ struct Shell {
     data: PathBuf,
     /// The folder the game files are read from, once one is known.
     game: Option<PathBuf>,
+    /// The installed game and any mods over it, once a folder is known.
+    content: Option<content::Content>,
     /// When the overlay was last updated, and how many frames had been presented then.
     hud: Option<(Instant, u32)>,
     /// What the game's own lists name, once they have been read.
@@ -187,6 +192,13 @@ struct Shell {
     layout: touch::Layout,
     /// Whether the frame-rate overlay is wanted (`hud = off` turns it off).
     hud_on: bool,
+    /// The fixed step the physics runs on, and the body it moves until a stage is loaded.
+    clock: sim::Clock,
+    body: sim::Body,
+    /// When the last frame was, for the physics step.
+    last_frame: Option<Instant>,
+    /// When the status line was last written.
+    status_at: Option<Instant>,
     /// The log a failure points at.
     log: Option<PathBuf>,
     /// A startup failure is said once, not on every resume that retries.
@@ -427,6 +439,21 @@ impl Shell {
         };
         let report = game::check(&folder);
         self.game = Some(folder.clone());
+        let mods = folder.parent().map(|parent| parent.join("rbr-mods")).unwrap_or_else(|| folder.join("rbr-mods"));
+        let content = content::Content::discover(
+            &folder,
+            &mods,
+            content::Limits::for_adapter(self.gpu.as_ref().map_or(4096, |gpu| gpu.max_dimension)),
+        );
+        let cars =
+            content.find("Cars/Cars.ini").map_or_else(|| "missing".to_owned(), |path| path.display().to_string());
+        logging::info(&format!(
+            "content: {} · base {} · car list {cars} · texture limit {} px",
+            content.line(),
+            content.base().path.display(),
+            content.limits().max_texture
+        ));
+        self.content = Some(content);
         if report.ready() {
             logging::info(&format!("game files: {} — {}", folder.display(), report.line()));
             self.read_lists(&folder);
@@ -505,6 +532,7 @@ impl Shell {
 
     /// Clears the screen to the colour the controls ask for ([`clear_colour`]).
     fn draw(&mut self) {
+        self.advance_physics(Instant::now());
         let (Some(window), Some(gpu)) = (&self.window, &mut self.gpu) else { return };
         let now = Instant::now();
         if let Some(last) = gpu.last_frame {
@@ -551,6 +579,35 @@ impl Shell {
             self.apply_quality(next);
         }
         self.update_hud(now);
+    }
+
+    /// Steps the physics by the time this frame took, and says what it is doing.
+    ///
+    /// The clock does the arithmetic: the physics always runs at [`sim::HZ`], whatever the frame rate, and a stall is
+    /// not replayed. The body it moves is a stand-in until a stage and a car are loaded (milestone 3).
+    fn advance_physics(&mut self, now: Instant) {
+        let elapsed = self.last_frame.map_or(0.0, |last| now.saturating_duration_since(last).as_secs_f32());
+        self.last_frame = Some(now);
+        let steps = self.clock.advance(elapsed);
+        for _ in 0..steps {
+            self.body.step(sim::STEP, 9.81);
+        }
+        if self.status_at.is_some_and(|at| now.saturating_duration_since(at) < STATUS_EVERY) {
+            return;
+        }
+        self.status_at = Some(now);
+        let line = format!(
+            "physics {} Hz · {:.1} s simulated · body {:.2} m · no stage yet",
+            sim::HZ,
+            self.clock.simulated(),
+            self.body.height
+        );
+        logging::info(&format!("physics: {} steps, body {:.2} m", self.clock.steps(), self.body.height));
+        if let Some(app) = &self.app {
+            if !ui::status(app, &line) {
+                logging::error("status: the line could not be shown");
+            }
+        }
     }
 
     /// The numbers on the overlay, once a second: the rate the screen is getting and the memory the process holds.

@@ -64,7 +64,7 @@ pub fn check(folder: &Path) -> Report {
 /// `folder`'s path for `relative`, matching each part's case: `Cars/cars.ini` is `Cars/Cars.ini` on a phone.
 ///
 /// Whether it is a file or a folder is the caller's question: a folder named `misc.rbz` is not the archive.
-fn resolve(folder: &Path, relative: &str) -> Option<PathBuf> {
+pub(crate) fn resolve(folder: &Path, relative: &str) -> Option<PathBuf> {
     let mut path = folder.to_path_buf();
     for part in relative.split('/') {
         let exact = path.join(part);

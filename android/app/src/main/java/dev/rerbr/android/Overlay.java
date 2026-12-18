@@ -18,6 +18,7 @@ import android.widget.TextView;
  */
 final class Overlay {
     private static TextView line;
+    private static TextView status;
 
     private Overlay() {}
 
@@ -36,6 +37,24 @@ final class Overlay {
                 activity.addContentView(line, params);
             }
             line.setText(text);
+        });
+    }
+
+    /** Sets the status line at the bottom of the screen: what the game is doing, in words. */
+    static void status(final Activity activity, final String text) {
+        activity.runOnUiThread(() -> {
+            if (status == null) {
+                status = new TextView(activity);
+                status.setTextColor(Color.WHITE);
+                status.setShadowLayer(3f, 1f, 1f, Color.BLACK);
+                status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+                status.setPadding(32, 16, 32, 24);
+                final FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                params.gravity = Gravity.BOTTOM | Gravity.START;
+                activity.addContentView(status, params);
+            }
+            status.setText(text);
         });
     }
 

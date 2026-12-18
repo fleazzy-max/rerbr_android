@@ -247,6 +247,34 @@ ask first.
 
 ### Milestone 3 — the menu loads
 
+#### Where milestone 3 stands
+
+| Stage | State |
+| --- | --- |
+| 1. Physics in process, with tests | **built** — the clock and a stand-in body; the car needs stage 3 |
+| 2. A simple scene on screen | **not started** — the renderer still only clears the surface |
+| 3. A real stage, textures downscaled | blocked on 2 |
+| 4. A car on the stage | blocked on 3 |
+| 5. In-game menu and driving | blocked on 4 |
+
+#### Which settings are connected
+
+| Setting | Connected to |
+| --- | --- |
+| `quality` render scale | the surface is rebuilt at its scale, and the automatic level still steps down under 40 fps |
+| `quality` texture size, draw distance, shadows, effects | **nothing yet**: there is no scene to apply them to |
+| `hud` on/off | the overlay line; `hud = off` stops it |
+| touch layout, sensitivity, deadzone | `touch::Layout` builds the controls every frame — no car receives them yet |
+| gamepad mapping | **stored only**: the native side has no gamepad input path |
+| saves folder | the Saves screen's file operations; the game cannot write a save yet |
+
+#### The emulator test
+
+Not added yet. The plan is a `reactivecircus/android-emulator-runner` job on `ubuntu-latest` (API 30, x86_64) that
+installs the debug APK, starts the launcher activity, waits, and dumps `logcat` for the app's own lines — with the job
+marked advisory until it has passed on a real run, because an emulator's GPU is not the A04e's and a red emulator job
+would hide a real regression.
+
 **Not started.** What stands in the way is architectural, not a missing button: the launcher starts `viewer` and
 `rbr-standalone` as **child processes** (`crates/rbr-launcher/src/main.rs:3`, `command.rs:918`), which an Android app
 cannot do; `rbr-input` links SDL3 unconditionally and `rbr-render` pulls Wayland on Android (blockers 2 and 3 below);
@@ -438,3 +466,5 @@ A black screen, a close with no dialog, or a `startup:` line that the screen nev
 | 2026-12-17 | The start screen is **portrait** (`#141218`, an original vector tacho mark, `ReRBR` centred, one large rounded cyan **Start game** button, plain text buttons under it) and the submenus use the same `Theme`; the game stays landscape. Start game is disabled until the check passes. A reinstall now copies into `rbr.new` and swaps on success, so **cancelling keeps the installed files** | CI green in run 49981732775 (`b9757a9`); the run for the restyle's own commit was cancelled by the next push, so it was verified as part of that build. On the A04e: **not yet run** |
 | 2026-12-17 | **Controls** (`ControlsActivity`): the brake, throttle and handbrake boxes are dragged by thumb and resized with a slider (`TouchLayoutView`), plus steering sensitivity, steering deadzone, gamepad stick deadzone, pad button mapping (press the button to bind), reset to default and a live test. Everything is written to `settings.txt` as it changes. The native side builds `touch::Layout` from the same keys — the boxes, the strip's share, the deadzone and the sensitivity are what the game applies, and the layout is logged at startup. The pad mapping is stored and testable but **not read by the game yet**, and the screen says so | host: 6 new checks on the layout (moved boxes, sensitivity, wide deadzone, broken lines, the log line), 56 in total; `clippy -D warnings` clean for host and `aarch64-linux-android`. On the A04e: **not yet run** |
 | 2026-12-17 | **Saves and settings** (`SavesActivity`): graphics quality (low/medium/high, or auto by removing the key) and the FPS overlay switch — `hud = off` now stops the overlay in the game (`settings::off`). Saves lists the app's saves folder with import (`ACTION_OPEN_DOCUMENT`), export (`ACTION_CREATE_DOCUMENT`), back up (timestamped, per save), restore (confirming, and backing up what it replaces) and delete (confirming, with its backups). The game cannot create a save yet and the screen says so instead of showing an empty list | host: a check that `hud = off`/`0` reads as off and a missing key as on, 57 in total; CI green in run 49982187773 (`2adaad7`). On the A04e: **not yet run** |
+| 2026-12-17 | **Milestone 3, stage 1: the physics clock runs in process.** `rbr-physics` is now a dependency of the app and **compiles for `aarch64-linux-android`** (checked, 14 s). `sim::Clock` steps the physics at a fixed 100 Hz whatever the frame rate, keeps a partial step for the next frame, and drops a stall past 250 ms rather than replaying it. A `sim::Body` falls and bounces on a floor so the loop has something to move, and the status line at the bottom of the screen says `physics 100 Hz · N s simulated · body X m · no stage yet`. The car itself still needs a stage and a car from the game's files (`rbr_physics::step::read::StageWorld`), which is stage 3 | host: 6 checks on the clock and the body (a second of 60 frames is 100 steps, a stall is not replayed, a partial step is kept, nonsense is ignored, the body falls and rests, it bounces first), 68 in total; `clippy -D warnings` clean for host and `aarch64-linux-android`; CI green in run below. On the A04e: **not yet run** |
+| 2026-12-17 | **One content layer** (`content.rs`), so no path, car, stage or physics file is hard-coded: `Content::discover` reads the install and then every folder under `rbr-mods/` that holds content, `find` takes the last root that has a file (a mod wins over the install), and `Limits` (4096 px textures, 512 MB, 200k files) travels with the content and applies to mods alike. The game-file check and the startup log both go through it. Plan and open questions in `MODS.md`; **no mod features are built** | host: 5 checks (discovery order, a contentless folder skipped, override, case-insensitive paths, a missing mods folder, the limits) |
