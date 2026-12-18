@@ -571,7 +571,7 @@ impl Shell {
         };
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("scene") });
-        if gpu.scene.is_none() && !self.scene_failed {
+        if gpu.scene.is_none() && !gpu.scene_failed {
             logging::info(&format!(
                 "scene: {}x{}, draw distance {} m, textures up to {} px",
                 gpu.config.width,
@@ -593,7 +593,7 @@ impl Shell {
             match built {
                 Ok(scene) => gpu.scene = Some(scene),
                 Err(_) => {
-                    self.scene_failed = true;
+                    gpu.scene_failed = true;
                     logging::error("scene: the renderer could not be set up; the panic is above in this log");
                     if let Some(app) = self.app.clone() {
                         let text = ui::message("The renderer", "could not be set up on this phone", self.log.as_deref());
