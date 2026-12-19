@@ -3,9 +3,9 @@
 # spans lines — an `if` with its `fi` three lines down — is a syntax error there and killed the job with exit 2.
 set -u
 
-apk=apk/app-x86_64-debug.apk
+apk=apk/app-debug.apk
 if [ ! -f "$apk" ]; then
-    echo "::error::no x86_64 APK to install"
+    echo "::error::no APK to install"
     exit 1
 fi
 

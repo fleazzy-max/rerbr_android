@@ -146,38 +146,37 @@ jobs:
           done
           exit 1
 
-      - name: Check the APKs
+      - name: Check the APK
         run: |
           set -euo pipefail
           aapt2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+          apk="android/app/build/outputs/apk/debug/app-debug.apk"
           ls -lh android/app/build/outputs/apk/debug/
+          echo "== $apk"
+          unzip -l "$apk" | grep -E "lib/|classes.dex"
+          # Both libraries are in the one APK, and each is byte for byte the one that was built.
           for abi in $ABIS; do
-            apk="android/app/build/outputs/apk/debug/app-$abi-debug.apk"
-            echo "== $apk"
-            unzip -l "$apk" | grep -E "lib/|classes.dex"
             unzip -p "$apk" "lib/$abi/librbr_android.so" > /tmp/from-apk.so
             cmp /tmp/from-apk.so "android/app/src/main/jniLibs/$abi/librbr_android.so"
-            # The activity is Java now (it ends the process on destroy), so the dex and the launcher entry matter.
-            "$aapt2" dump badging "$apk" | grep -E "package:|launchable-activity|native-code"
-            # 0x18 is 24: the lowest API this is built for, read from the binary manifest rather than the badging line.
-            "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" | grep -E "minSdkVersion|targetSdkVersion"
-            # The folder picker reads a folder the player chose, which needs this on Android 11 and later.
-            "$aapt2" dump badging "$apk" | grep -E "uses-permission" || echo "(no permissions)"
           done
+          # The activity is Java now (it ends the process on destroy), so the dex and the launcher entry matter.
+          "$aapt2" dump badging "$apk" | grep -E "package:|launchable-activity|native-code"
+          # 0x18 is 24: the lowest API this is built for, read from the binary manifest rather than the badging line.
+          "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" | grep -E "minSdkVersion|targetSdkVersion"
+          # The folder picker reads a folder the player chose, which needs this on Android 11 and later.
+          "$aapt2" dump badging "$apk" | grep -E "uses-permission" || echo "(no permissions)"
 
       - name: Check the signature is the repository's key
         run: |
           set -euo pipefail
           apksigner="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          for abi in $ABIS; do
-            echo "== $abi"
-            "$apksigner" verify --print-certs "android/app/build/outputs/apk/debug/app-$abi-debug.apk" | grep -E "Signer #1 certificate (DN|SHA-256)" || true
-          done
+          "$apksigner" verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk \
+            | grep -E "Signer #1 certificate (DN|SHA-256)" || true
 
       - uses: actions/upload-artifact@v4
         with:
           name: rerbr-android-debug-apk
-          path: android/app/build/outputs/apk/debug/app-*-debug.apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
 

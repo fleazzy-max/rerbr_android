@@ -23,16 +23,12 @@ android {
         versionName = "0.1.0-alpha.10"
     }
 
-    // One APK per ABI, so the phone downloads its own library and not two: the baseline (A04e, S22) is arm64-v8a,
-    // and armeabi-v7a is for the phones that are not.
-    splits {
-        abi {
-            isEnable = true
-            reset()
-            // arm64 for the phones, x86_64 for the emulator the CI runs: the physics engine needs a 64-bit address
-            // space, so 32-bit ARM can never be built and an APK for it would only be a broken download.
-            include("arm64-v8a", "x86_64")
-            isUniversalApk = false
+    // One APK, not one per ABI: the phone installs a single file and the CI's emulator installs the same one. Both
+    // 64-bit ABIs are inside — arm64-v8a for the phones, x86_64 for the emulator — because the physics engine
+    // reserves four gigabytes of address space, which no 32-bit ARM process can have.
+    defaultConfig {
+        ndk {
+            abiFilters += listOf("arm64-v8a", "x86_64")
         }
     }
 
