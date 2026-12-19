@@ -4,10 +4,16 @@
 //! 4096-pixel limit; one shader, one vertex buffer, one uniform holding the camera. The ground is a chequerboard of
 //! quads, which gives a horizon and a sense of scale without a texture or a second pipeline for lines.
 //!
+//! A stage's triangles, once [`crate::stage::probe`] has read them, go into their own vertex and index buffers and are
+//! drawn by the same unlit pipeline in one more call (`Scene::set_stage`). The chequerboard and the cube stay as the
+//! fallback for a stage with nothing to draw.
+//!
 //! The camera's far plane is the draw distance, and the ground is only as large as the far plane reaches: that is the
 //! graphics quality setting's first real effect on what is drawn.
 
 use crate::quality;
+#[cfg(target_os = "android")]
+use crate::stage;
 
 /// How far the camera sees, in metres, for a quality level. The ground ends there.
 pub fn draw_distance(level: quality::Quality) -> f32 {
@@ -55,6 +61,8 @@ const CELLS: u32 = 20;
 const DARK: [f32; 3] = [0.13, 0.12, 0.15];
 const LIGHT: [f32; 3] = [0.20, 0.19, 0.23];
 const CUBE: [f32; 3] = [0.13, 0.83, 0.93];
+/// The stage's one colour until it has textures: a light grey that reads against the dark ground and the clear.
+const STAGE: [f32; 3] = [0.62, 0.62, 0.60];
 
 /// A vertex: position in metres, then colour.
 #[repr(C)]
@@ -162,7 +170,20 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 
 fn normalise(v: [f32; 3]) -> [f32; 3] {
     let length = dot(v, v).sqrt();
-    if length < 1e-6 { [0.0, 0.0, 0.0] } else { [v[0] / length, v[1] / length, v[2] / length] }
+    if length < 1e-6 {
+        [0.0, 0.0, 0.0]
+    } else {
+        [v[0] / length, v[1] / length, v[2] / length]
+    }
+}
+
+/// The stage's triangles on the GPU, and the camera that first looks at them.
+#[cfg(target_os = "android")]
+struct StageMesh {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    index_count: u32,
+    view: stage::View,
 }
 
 /// The scene, and the GPU objects it needs. Rebuilt when the surface changes size.
@@ -181,6 +202,8 @@ pub struct Scene {
     depth: wgpu::TextureView,
     /// Where the cube's vertices start in the vertex buffer, in vertices.
     cube_at: u64,
+    /// The stage's triangles, when one has been uploaded: the diagnostic ground and cube stay as the fallback.
+    stage: Option<StageMesh>,
     width: u32,
     height: u32,
     far: f32,
@@ -189,13 +212,7 @@ pub struct Scene {
 #[cfg(target_os = "android")]
 impl Scene {
     /// Builds the scene for a surface of this size. `far` is the draw distance in metres.
-    pub fn new(
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
-        width: u32,
-        height: u32,
-        far: f32,
-    ) -> Self {
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, width: u32, height: u32, far: f32) -> Self {
         use wgpu::util::DeviceExt;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scene"),
@@ -331,12 +348,58 @@ impl Scene {
             bind_group,
             depth,
             cube_at,
+            stage: None,
             width,
             height,
             far,
         };
         scene.set_size(device, width, height);
         scene
+    }
+
+    /// Uploads the stage's triangles and the view that frames them.
+    ///
+    /// Returns how many triangles went to the GPU. `Ok(0)` means the stage has nothing to draw or no finite box to
+    /// frame, so the diagnostic ground and cube stay. A buffer over this GPU's limit is refused rather than asked for.
+    pub fn set_stage(
+        &mut self,
+        device: &wgpu::Device,
+        geometry: &stage::Drawable,
+        view: stage::View,
+    ) -> Result<usize, String> {
+        use wgpu::util::DeviceExt;
+        let triangles = geometry.triangles();
+        if triangles == 0 || geometry.positions.is_empty() || geometry.bounds.is_none() {
+            return Ok(0);
+        }
+        let vertices = stage_vertices(&geometry.positions);
+        let indices = &geometry.indices[..triangles * 3];
+        let vertex_bytes = (vertices.len() * std::mem::size_of::<Vertex>()) as u64;
+        let index_bytes = (indices.len() * std::mem::size_of::<u32>()) as u64;
+        let limit = device.limits().max_buffer_size;
+        if vertex_bytes > limit || index_bytes > limit {
+            return Err(format!(
+                "{vertex_bytes} bytes of vertices and {index_bytes} of indices are over this GPU's \
+                 {limit}-byte buffer"
+            ));
+        }
+        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("stage vertices"),
+            contents: bytemuck::cast_slice(&vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("stage indices"),
+            contents: bytemuck::cast_slice(indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        self.stage = Some(StageMesh {
+            vertices: vertex_buffer,
+            indices: index_buffer,
+            index_count: (triangles * 3) as u32,
+            view,
+        });
+        Ok(triangles)
     }
 
     /// Puts `text` at the bottom of the screen, in the renderer's own font.
@@ -350,8 +413,7 @@ impl Scene {
         let characters = text.lines().map(|line| line.chars().count()).max().unwrap_or(0);
         // The surface's size, not the screen's: the render scale makes them differ, and using the screen's stretched
         // the text to the wrong aspect.
-        let (left, bottom, scale_x, scale_y) =
-            text_layout(self.width as f32, self.height as f32, characters, lines);
+        let (left, bottom, scale_x, scale_y) = text_layout(self.width as f32, self.height as f32, characters, lines);
         let pixels = crate::text::pixels(text, left, bottom, scale_x, scale_y);
         let mut vertices = Vec::with_capacity(pixels.len() * 6);
         for pixel in pixels {
@@ -412,23 +474,32 @@ impl Scene {
         self.far = far;
     }
 
-    /// Puts the camera where it can see the cube, and the cube where the physics says it is.
+    /// Puts the camera where it sees the whole stage, or the cube when there is none, and the cube where the physics
+    /// says it is.
     pub fn frame(&self, queue: &wgpu::Queue, cube_height: f32) {
         let aspect = self.width as f32 / self.height.max(1) as f32;
-        let projection = perspective(60f32.to_radians(), aspect, 0.1, self.far);
-        let view = look_at([7.0, 4.5, 9.0], [0.0, 1.0, 0.0], [0.0, 1.0, 0.0]);
+        let (eye, target, near, far) = match &self.stage {
+            // The stage's own view reaches past its box; the draw distance is only a floor, never the clip that hid it.
+            Some(stage) => (stage.view.eye, stage.view.target, stage.view.near, stage.view.far.max(self.far)),
+            None => ([7.0, 4.5, 9.0], [0.0, 1.0, 0.0], 0.1, self.far),
+        };
+        let projection = perspective(60f32.to_radians(), aspect, near, far);
+        let view = look_at(eye, target, [0.0, 1.0, 0.0]);
         let view_proj = multiply(projection, view);
         let mut bytes = [0u8; 64];
         for (index, value) in view_proj.iter().flatten().enumerate() {
             bytes[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
         }
         queue.write_buffer(&self.camera, 0, &bytes);
-        let moved = cube(cube_height);
-        let offset = self.cube_at * std::mem::size_of::<Vertex>() as u64;
-        queue.write_buffer(&self.vertices, offset, bytemuck::cast_slice(&moved));
+        // The cube is the fallback scene: with a stage drawn it is neither seen nor worth updating.
+        if self.stage.is_none() {
+            let moved = cube(cube_height);
+            let offset = self.cube_at * std::mem::size_of::<Vertex>() as u64;
+            queue.write_buffer(&self.vertices, offset, bytemuck::cast_slice(&moved));
+        }
     }
 
-    /// Draws the ground and the cube into `view`, clearing it first.
+    /// Draws the stage into `view`, clearing it first. Without a stage, draws the diagnostic ground and cube.
     pub fn draw(&self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, background: wgpu::Color) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("scene"),
@@ -440,10 +511,7 @@ impl Scene {
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &self.depth,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
-                    store: wgpu::StoreOp::Store,
-                }),
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
                 stencil_ops: None,
             }),
             timestamp_writes: None,
@@ -452,9 +520,19 @@ impl Scene {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
-        pass.set_vertex_buffer(0, self.vertices.slice(..));
-        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-        pass.draw_indexed(0..self.index_count, 0, 0..1);
+        // One scene or the other: a stage replaces the test scene rather than standing on top of it.
+        match &self.stage {
+            Some(stage) => {
+                pass.set_vertex_buffer(0, stage.vertices.slice(..));
+                pass.set_index_buffer(stage.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..stage.index_count, 0, 0..1);
+            }
+            None => {
+                pass.set_vertex_buffer(0, self.vertices.slice(..));
+                pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..self.index_count, 0, 0..1);
+            }
+        }
     }
 }
 
@@ -527,6 +605,11 @@ pub fn cube(height: f32) -> Vec<Vertex> {
     vertices
 }
 
+/// The stage's positions as the scene's vertices, all in the one unlit colour it is drawn with until it has textures.
+fn stage_vertices(positions: &[[f32; 3]]) -> Vec<Vertex> {
+    positions.iter().map(|position| Vertex { position: *position, colour: STAGE }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -553,9 +636,8 @@ mod tests {
         let view = look_at([0.0, 0.0, 5.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         let view_proj = multiply(projection, view);
         // The origin is 5 m in front of the camera: on the axis, and nearer than the far plane.
-        let clip: Vec<f32> = (0..4)
-            .map(|row| (0..4).map(|k| view_proj[k][row] * if k == 3 { 1.0 } else { 0.0 }).sum())
-            .collect();
+        let clip: Vec<f32> =
+            (0..4).map(|row| (0..4).map(|k| view_proj[k][row] * if k == 3 { 1.0 } else { 0.0 }).sum()).collect();
         assert!(clip[0].abs() < 1e-5, "x is centred: {}", clip[0]);
         assert!(clip[1].abs() < 1e-5, "y is centred: {}", clip[1]);
         assert!(clip[2] > 0.0 && clip[2] < clip[3], "in front of the camera and inside the far plane");
@@ -638,5 +720,21 @@ mod tests {
     #[test]
     fn low_quality_sees_less_than_high() {
         assert!(draw_distance(quality::Quality::Low) < draw_distance(quality::Quality::High));
+    }
+
+    #[test]
+    fn the_stage_keeps_every_position_and_takes_one_colour() {
+        let positions = [[1.5, 2.0, -3.0], [4.0, 5.0, 6.0]];
+        let vertices = stage_vertices(&positions);
+        assert_eq!(vertices.len(), positions.len());
+        for (vertex, position) in vertices.iter().zip(positions) {
+            assert_eq!(vertex.position, position, "a position is not moved or swapped");
+            assert_eq!(vertex.colour, STAGE, "the stage is drawn in one colour");
+        }
+    }
+
+    #[test]
+    fn an_empty_stage_makes_no_vertices() {
+        assert!(stage_vertices(&[]).is_empty());
     }
 }

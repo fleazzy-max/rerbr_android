@@ -1,7 +1,11 @@
-//! Loading a stage, one step at a time: read its geometry and count it, then (later) draw it. Nothing here draws.
+//! Loading a stage, one step at a time: read its geometry, count it, and keep the triangles the scene draws.
 //!
 //! The geometry of a retail stage is its `.lbs` (`rbr_render::stage::load` reads that file), not the `.sgc` the cars
 //! use — a stage asked for as `track-4.sgc` is a stage that is never found.
+//!
+//! [`drawable`] turns the parsed blocks into positions and triangles the same way the desktop's `block_mesh` does
+//! (`crates/rbr-render/src/stage/mesh.rs`): position is the first float3 of every slot's vertex, indices are absolute
+//! in their view's buffer, and a triangle whose index names a vertex the view does not have is dropped.
 
 use std::path::Path;
 
@@ -23,6 +27,125 @@ impl Summary {
     /// The counts, short enough to sit on one line of a phone's status.
     pub fn counts(&self) -> String {
         format!("{} meshes, {} triangles", self.meshes, self.triangles)
+    }
+}
+
+/// The most vertices and indices a stage may put on the GPU: at most 24 MB of vertices and 8 MB of indices, which
+/// bounds a corrupt or hostile file and leaves every retail stage untouched (the A04e's track-4_E is about 12k
+/// vertices).
+pub const MAX_VERTICES: usize = 1_000_000;
+pub const MAX_INDICES: usize = 2_000_000;
+
+/// A stage's geometry, ready to upload: positions in stage metres and triangles as indices into them.
+///
+/// Positions are used as the file stores them. The `.lbs` is y-up in stage space (`notes/formats.md` "Stage
+/// geometry"), which is the renderer's own convention, so no axis swap or scale is applied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Drawable {
+    /// Vertex positions, stage metres, y up.
+    pub positions: Vec<[f32; 3]>,
+    /// Three indices a triangle, into `positions`.
+    pub indices: Vec<u32>,
+    /// Triangles left out because an index named a vertex its view does not have, or a vertex that is not finite.
+    pub dropped: usize,
+    /// The caps cut the geometry short.
+    pub truncated: bool,
+    /// Vertices whose position is not finite, left out of the box so the camera stays on the stage.
+    pub non_finite: usize,
+    /// The box the finite positions span, when there are any.
+    pub bounds: Option<Bounds>,
+}
+
+impl Drawable {
+    pub fn triangles(&self) -> usize {
+        self.indices.len() / 3
+    }
+}
+
+/// An axis-aligned box: the lowest and highest corner of the positions.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bounds {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+}
+
+impl Bounds {
+    /// The middle of the box.
+    pub fn centre(&self) -> [f32; 3] {
+        [(self.min[0] + self.max[0]) * 0.5, (self.min[1] + self.max[1]) * 0.5, (self.min[2] + self.max[2]) * 0.5]
+    }
+
+    /// How far the box reaches on each axis.
+    pub fn size(&self) -> [f32; 3] {
+        [self.max[0] - self.min[0], self.max[1] - self.min[1], self.max[2] - self.min[2]]
+    }
+
+    /// The radius of the sphere that holds the box: half its diagonal.
+    pub fn radius(&self) -> f32 {
+        let size = self.size();
+        (size[0] * size[0] + size[1] * size[1] + size[2] * size[2]).sqrt() * 0.5
+    }
+}
+
+/// Where the stage is looked at from, and the depth range that reaches all of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct View {
+    pub eye: [f32; 3],
+    pub target: [f32; 3],
+    pub near: f32,
+    pub far: f32,
+}
+
+/// The scene pipeline's vertical field of view, in radians: `render::Scene` draws with 60 degrees.
+const FOV_Y: f32 = std::f32::consts::PI / 3.0;
+
+/// The framing multipliers a settings file may ask for. Closer than a quarter can put the eye inside the stage;
+/// farther than four leaves it a speck on a phone.
+pub const FRAMING_RANGE: std::ops::RangeInclusive<f32> = 0.25..=4.0;
+
+/// The default framing multiplier: the stage's box fills the view.
+pub const FRAMING: f32 = 1.0;
+
+/// A stage read and kept: what it is, its triangles, and where the car starts.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Loaded {
+    pub summary: Summary,
+    pub geometry: Drawable,
+    /// The car start's position from the `(2,11)` chunk, for the log.
+    pub start: Option<[f32; 3]>,
+}
+
+impl Loaded {
+    /// The diagnostic view: the eye on a diagonal above the stage's box, looking at its centre, far enough that the
+    /// whole box fits the vertical field of view (the narrow one on the activity's locked landscape surface).
+    ///
+    /// `framing` multiplies that distance: 1 fills the view with the box, larger pulls back. It is clamped to
+    /// [`FRAMING_RANGE`], and a value that is not a number is [`FRAMING`], so a settings file can never make a camera
+    /// that sees nothing. The far plane is past the box with a margin; the near plane starts half way to the box's
+    /// nearest point, so the depth buffer keeps its precision over a kilometre-long stage.
+    pub fn view(&self, framing: f32) -> Option<View> {
+        let bounds = self.geometry.bounds?;
+        let framing =
+            if framing.is_finite() { framing.clamp(*FRAMING_RANGE.start(), *FRAMING_RANGE.end()) } else { FRAMING };
+        let centre = bounds.centre();
+        let radius = bounds.radius().max(1.0);
+        // A sphere of `radius` seen from `distance` covers 2*asin(radius/distance); fit it in the field of view.
+        let fit = radius / (FOV_Y * 0.5).sin();
+        let distance = (fit * framing).max(radius * 1.05);
+        // A diagonal, so the view is never straight down (the look-at would have no right vector) and the relief shows.
+        let direction: [f32; 3] = [0.6, 0.35, 0.7];
+        let length = (direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2]).sqrt();
+        let eye = [
+            centre[0] + direction[0] / length * distance,
+            centre[1] + direction[1] / length * distance,
+            centre[2] + direction[2] / length * distance,
+        ];
+        Some(View {
+            eye,
+            target: centre,
+            near: ((distance - radius) * 0.5).max(0.1),
+            far: distance + radius * 2.0 + 1.0,
+        })
     }
 }
 
@@ -75,11 +198,8 @@ impl Index {
 
     /// The names as the install spells them, sorted.
     pub fn names(&self) -> impl Iterator<Item = &str> {
-        let mut names: Vec<&str> = self
-            .files
-            .values()
-            .filter_map(|path| path.file_name().and_then(|name| name.to_str()))
-            .collect();
+        let mut names: Vec<&str> =
+            self.files.values().filter_map(|path| path.file_name().and_then(|name| name.to_str())).collect();
         names.sort_unstable();
         names.into_iter()
     }
@@ -147,20 +267,17 @@ pub fn resolve(index: &Index, stage: &str) -> Result<String, String> {
     let letters = variants(index, number);
     match letters.first() {
         Some(letter) => Ok(format!("track-{number}_{letter}")),
-        None => Err(format!(
-            "track-{number}: no track-{number}_<letter>.lbs among {} files",
-            index.len()
-        )),
+        None => Err(format!("track-{number}: no track-{number}_<letter>.lbs among {} files", index.len())),
     }
 }
 
 /// Reads a stage's geometry the way the desktop does — `<name>.lbs`, matched ignoring case in the folder the name
-/// points at — and counts it.
+/// points at — and keeps its triangles.
 ///
 /// `rbr_render::stage::load` opens `stage_files::file_in(maps, name, "lbs")`, whose `in_dir` matches ignoring case;
 /// asking `Data::resolve` for `Maps\track-4.lbs` instead is case-sensitive and found nothing on an install whose
 /// files are `Track-4.lbs`.
-pub fn probe(install: &Path, stage: &str) -> Result<Summary, String> {
+pub fn probe(install: &Path, stage: &str) -> Result<Loaded, String> {
     let maps = install.join("Maps");
     let id = stage_id(install, stage);
     let as_path = Path::new(&id);
@@ -183,7 +300,103 @@ pub fn probe(install: &Path, stage: &str) -> Result<Summary, String> {
     let parsed = rbr_formats::lbs::parse(&bytes).map_err(|e| format!("lbs::parse on {}: {e}", path.display()))?;
     let mut summary = count(&parsed.chunks, bytes.len());
     summary.file = file;
-    Ok(summary)
+    let geometry = drawable(&parsed.chunks);
+    let start = parsed.chunks.iter().find_map(|chunk| match chunk {
+        rbr_formats::lbs::Chunk::StartLocation(location) => Some(location.position),
+        _ => None,
+    });
+    Ok(Loaded { summary, geometry, start })
+}
+
+/// Turns the parsed geometry into positions and triangles, the way the desktop's `block_mesh` does.
+///
+/// Every geometry block's views are concatenated, each view's base remembered. A render chunk draws triangles from
+/// its view's index buffer, from `start_index`, `prim_count` triangles; each `u16` index is absolute in that view.
+/// Triangles whose index names a vertex past the view's count are dropped, as the desktop drops them: some RSF stages
+/// (141, 176, 177) index outside the range their chunk names.
+pub fn drawable(chunks: &[rbr_formats::lbs::Chunk<'_>]) -> Drawable {
+    drawable_within(chunks, MAX_VERTICES, MAX_INDICES)
+}
+
+/// [`drawable`] with the caps passed in, so a test can cut a small stage short.
+fn drawable_within(chunks: &[rbr_formats::lbs::Chunk<'_>], max_vertices: usize, max_indices: usize) -> Drawable {
+    let mut out = Drawable::default();
+    for chunk in chunks {
+        let rbr_formats::lbs::Chunk::Geometry(geometry) = chunk else { continue };
+        for block in &geometry.blocks {
+            let mut bases: [Option<usize>; 9] = [None; 9];
+            for (slot, view) in block.views.iter().enumerate() {
+                let Some(view) = view else { continue };
+                // Position is the first float3 of every slot's vertex (`lbs::Buffers::position`); a stride that cannot
+                // hold it is not a view this side can draw.
+                if view.stride < 12 {
+                    continue;
+                }
+                bases[slot] = Some(out.positions.len());
+                for vertex in 0..view.vertex_count {
+                    if out.positions.len() >= max_vertices {
+                        out.truncated = true;
+                        break;
+                    }
+                    let position = view.position(vertex).unwrap_or([0.0; 3]);
+                    if position.iter().all(|value| value.is_finite()) {
+                        out.bounds = Some(grow(out.bounds, position));
+                    } else {
+                        // Submitted as the file holds it, but never allowed to stretch the camera's box.
+                        out.non_finite += 1;
+                    }
+                    out.positions.push(position);
+                }
+                if out.positions.len() >= max_vertices {
+                    out.truncated = true;
+                    break;
+                }
+            }
+            for draw in &block.chunks {
+                let Some(view) = block.views.get(draw.view).copied().flatten() else { continue };
+                let Some(base) = bases.get(draw.view).copied().flatten() else { continue };
+                let start = draw.start_index as usize;
+                let wanted = draw.prim_count as usize;
+                // Only triangles whose indices exist are walked: a corrupt count cannot make the loop long.
+                let available = view.index_count().saturating_sub(start) / 3;
+                let triangles = wanted.min(available);
+                for triangle in 0..triangles {
+                    let at = start + 3 * triangle;
+                    match [at, at + 1, at + 2].map(|i| view.index(i).map(usize::from)) {
+                        [Some(a), Some(b), Some(c)] if [a, b, c].iter().all(|index| *index < view.vertex_count) => {
+                            let [a, b, c] = [base + a, base + b, base + c];
+                            if [a, b, c].iter().any(|index| *index >= out.positions.len()) {
+                                out.truncated = true;
+                            } else if [a, b, c].iter().all(|index| out.positions[*index].iter().all(|v| v.is_finite()))
+                            {
+                                if out.indices.len() + 3 <= max_indices {
+                                    out.indices.extend([a as u32, b as u32, c as u32]);
+                                } else {
+                                    out.truncated = true;
+                                }
+                            } else {
+                                // A triangle on a vertex the file cannot place is not a triangle to draw.
+                                out.dropped += 1;
+                            }
+                        }
+                        _ => out.dropped += 1,
+                    }
+                }
+                out.dropped += wanted - triangles;
+            }
+        }
+    }
+    out
+}
+
+fn grow(bounds: Option<Bounds>, position: [f32; 3]) -> Bounds {
+    match bounds {
+        Some(bounds) => Bounds {
+            min: [bounds.min[0].min(position[0]), bounds.min[1].min(position[1]), bounds.min[2].min(position[2])],
+            max: [bounds.max[0].max(position[0]), bounds.max[1].max(position[1]), bounds.max[2].max(position[2])],
+        },
+        None => Bounds { min: position, max: position },
+    }
 }
 
 /// Counts the geometry in a parsed `.lbs`. Apart from the file so it can be tested without one.
@@ -254,21 +467,22 @@ fn take(names: &[String], count: usize) -> Vec<String> {
 ///
 /// A stage that cannot be read is not a reason to stop: an install has 68 of them, and the first one the lists name
 /// is not always one whose files are there.
-pub fn try_stages(install: &Path, ids: &[String], limit: usize) -> (Option<(String, Summary)>, Vec<String>) {
+pub fn try_stages(install: &Path, ids: &[String], limit: usize) -> (Option<(String, Loaded)>, Vec<String>) {
     let mut reports = Vec::new();
     for id in ids.iter().take(limit) {
         match probe(install, id) {
-            Ok(summary) => {
+            Ok(loaded) => {
                 // The requested id, the file it resolved to, and the counts: the three facts a naming fault needs.
                 let index = Index::of(install.join("Maps").as_path());
                 let letters: String = map_number(id)
                     .map(|number| variants(&index, number).iter().collect::<String>())
                     .unwrap_or_default();
+                let summary = &loaded.summary;
                 reports.push(format!(
                     "{id} -> {} (variants: {letters}): {} bytes, {} meshes, {} triangles",
                     summary.file, summary.bytes, summary.meshes, summary.triangles
                 ));
-                return (Some((id.clone(), summary)), reports);
+                return (Some((id.clone(), loaded)), reports);
             }
             Err(e) => reports.push(format!("{id}: {e}")),
         }
@@ -279,6 +493,7 @@ pub fn try_stages(install: &Path, ids: &[String], limit: usize) -> (Option<(Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rbr_formats::lbs;
     use std::path::PathBuf;
 
     fn temp(name: &str) -> PathBuf {
@@ -312,7 +527,14 @@ mod tests {
 
     #[test]
     fn the_counts_read_as_one_short_line() {
-        let summary = Summary { meshes: 37, chunks: 90, vertices: 12_345, triangles: 6_789, bytes: 900_000, ..Summary::default() };
+        let summary = Summary {
+            meshes: 37,
+            chunks: 90,
+            vertices: 12_345,
+            triangles: 6_789,
+            bytes: 900_000,
+            ..Summary::default()
+        };
         assert_eq!(summary.counts(), "37 meshes, 6789 triangles");
     }
 
@@ -356,8 +578,10 @@ mod tests {
         record[0x6c] = 2;
 
         let mut payload = words(&[1, 0x4100_0000]);
-        payload.extend(words(&[3]));
-        payload.extend([0u8, 0, 1, 0, 2, 0]);
+        payload.extend(words(&[triangles * 3]));
+        for _ in 0..triangles {
+            payload.extend([0u8, 0, 1, 0, 2, 0]);
+        }
         payload.extend(words(&[3]));
         payload.extend(floats(&[0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]));
         for _ in 1..9 {
@@ -377,17 +601,194 @@ mod tests {
     }
 
     #[test]
-    fn a_stage_that_is_there_parses_and_counts_its_triangles() {
-        // The whole path at once: `Tracks.ini`'s map, the variant it resolves to, the case-insensitive file, the parse
-        // and the count. This is what the phone will do with a real stage.
+    fn a_stage_that_is_there_parses_and_keeps_the_triangles_it_counts() {
+        // The whole path at once: `Tracks.ini`'s map, the variant it resolves to, the case-insensitive file, the parse,
+        // the count and the triangles the scene will draw. This is what the phone does with a real stage.
         let install = temp("parses");
         let maps = install.join("Maps");
         std::fs::create_dir_all(&maps).expect("a maps folder");
         std::fs::write(maps.join("Track-4_E.lbs"), stage_bytes(7)).expect("a stage file");
-        let summary = probe(&install, "Maps\\track-4").expect("the stage reads");
+        let loaded = probe(&install, "Maps\\track-4").expect("the stage reads");
+        let summary = &loaded.summary;
         assert_eq!(summary.file, "track-4_E");
         assert_eq!((summary.meshes, summary.chunks, summary.vertices, summary.triangles), (1, 1, 3, 7));
         assert_eq!(summary.counts(), "1 meshes, 7 triangles");
+        assert_eq!(loaded.geometry.positions, vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+        assert_eq!(loaded.geometry.triangles(), 7);
+        assert_eq!(loaded.geometry.indices, [0, 1, 2].repeat(7));
+        assert_eq!(loaded.geometry.dropped, 0);
+        assert_eq!(loaded.geometry.bounds, Some(Bounds { min: [0.0, 0.0, 0.0], max: [1.0, 1.0, 0.0] }));
+        assert!(loaded.start.is_none(), "this synthetic file has no start location");
+    }
+
+    fn render_chunk(view: usize, start_index: u32, prim_count: u32) -> lbs::RenderChunk {
+        lbs::RenderChunk {
+            view,
+            vertex_shader: 0,
+            pixel_shader: 0,
+            start_index,
+            prim_count,
+            vertex_count: 0,
+            min_index: 0,
+            bounds: lbs::Bounds { center: [0.0; 3], half_extent: [0.0; 3] },
+            shadow: false,
+            shadow_texture: 0,
+            specular: false,
+            specular_texture: 0,
+            textures: Vec::new(),
+            vertex_constants_flag: false,
+            vertex_constants: [0.0; 4],
+            vertex_constants_word: 0,
+            list: 1,
+        }
+    }
+
+    /// A slot-0 view of `positions`, drawn by `indices`, at the format's 16-byte slot-0 stride.
+    fn block<'a>(
+        positions: &[[f32; 3]],
+        indices: &'a [u8],
+        vertices: &'a [u8],
+        chunks: Vec<lbs::RenderChunk>,
+    ) -> lbs::GeometryBlock<'a> {
+        let mut views = [None; 9];
+        views[0] = Some(lbs::Buffers {
+            indices,
+            vertices,
+            vertex_count: positions.len(),
+            stride: rbr_formats::lbs::VIEW_STRIDES[0],
+        });
+        lbs::GeometryBlock { views, chunks, bounds: lbs::Bounds { center: [0.0; 3], half_extent: [0.0; 3] } }
+    }
+
+    fn geometry_chunk(block: lbs::GeometryBlock<'_>) -> Vec<lbs::Chunk<'_>> {
+        vec![lbs::Chunk::Geometry(lbs::Geometry { sky_value: 0, blocks: vec![block] })]
+    }
+
+    fn vertex_bytes(positions: &[[f32; 3]]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for position in positions {
+            for value in position {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn a_blocks_chunk_becomes_the_triangles_it_names() {
+        let positions = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 0.0, 3.0]];
+        let vertices = vertex_bytes(&positions);
+        let indices = [0u8, 0, 1, 0, 2, 0];
+        let chunks = geometry_chunk(block(&positions, &indices, &vertices, vec![render_chunk(0, 0, 1)]));
+        let drawn = drawable(&chunks);
+        assert_eq!(drawn.positions, positions, "positions are the file's, unswapped");
+        assert_eq!(drawn.indices, vec![0, 1, 2]);
+        assert_eq!(drawn.triangles(), 1);
+        assert_eq!(drawn.dropped, 0);
+        assert_eq!(drawn.bounds, Some(Bounds { min: [0.0, 0.0, 0.0], max: [2.0, 0.0, 3.0] }));
+    }
+
+    #[test]
+    fn indices_are_absolute_in_their_view_and_read_from_the_chunks_start() {
+        // Two triangles in one view; the chunk names the second. The indices are absolute, not relative to the start.
+        let positions = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+        let vertices = vertex_bytes(&positions);
+        let indices = [0u8, 0, 1, 0, 2, 0, 2, 0, 1, 0, 0, 0];
+        let chunks = geometry_chunk(block(&positions, &indices, &vertices, vec![render_chunk(0, 3, 1)]));
+        let drawn = drawable(&chunks);
+        assert_eq!(drawn.indices, vec![2, 1, 0], "the second triangle, as stored");
+    }
+
+    #[test]
+    fn a_triangle_that_names_a_missing_vertex_is_dropped_not_drawn() {
+        let positions = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+        let vertices = vertex_bytes(&positions);
+        let indices = [0u8, 0, 1, 0, 9, 0];
+        let chunks = geometry_chunk(block(&positions, &indices, &vertices, vec![render_chunk(0, 0, 1)]));
+        let drawn = drawable(&chunks);
+        assert!(drawn.indices.is_empty(), "vertex 9 does not exist");
+        assert_eq!(drawn.dropped, 1);
+        assert_eq!(drawn.positions.len(), 3, "the vertices are still read");
+    }
+
+    #[test]
+    fn a_count_past_the_index_buffer_is_dropped_without_walking_it() {
+        // The chunk claims a thousand triangles, the view holds one: the rest are counted, not looped over.
+        let positions = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+        let vertices = vertex_bytes(&positions);
+        let indices = [0u8, 0, 1, 0, 2, 0];
+        let chunks = geometry_chunk(block(&positions, &indices, &vertices, vec![render_chunk(0, 0, 1000)]));
+        let drawn = drawable(&chunks);
+        assert_eq!(drawn.triangles(), 1, "only the triangle whose indices exist is drawn");
+        assert_eq!(drawn.dropped, 999);
+    }
+
+    #[test]
+    fn the_caps_cut_a_stage_short_instead_of_growing_without_bound() {
+        let positions = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+        let vertices = vertex_bytes(&positions);
+        let indices = [0u8, 0, 1, 0, 2, 0];
+        let chunks = geometry_chunk(block(&positions, &indices, &vertices, vec![render_chunk(0, 0, 1)]));
+        let drawn = drawable_within(&chunks, 2, 3);
+        assert_eq!(drawn.positions.len(), 2, "no more vertices than the cap");
+        assert!(drawn.indices.is_empty(), "the triangle names the vertex the cap left out");
+        assert!(drawn.truncated);
+    }
+
+    #[test]
+    fn an_empty_stage_has_nothing_to_draw_and_no_view() {
+        let drawn = drawable(&[]);
+        assert!(drawn.indices.is_empty());
+        assert_eq!(drawn.triangles(), 0);
+        assert_eq!(drawn.bounds, None);
+        assert_eq!(Loaded::default().view(FRAMING), None, "nothing to look at");
+    }
+
+    #[test]
+    fn the_bounds_give_the_centre_size_and_radius() {
+        let bounds = Bounds { min: [-1.0, 2.0, 3.0], max: [9.0, 6.0, 13.0] };
+        assert_eq!(bounds.centre(), [4.0, 4.0, 8.0]);
+        assert_eq!(bounds.size(), [10.0, 4.0, 10.0]);
+        assert!((bounds.radius() - 216f32.sqrt() * 0.5).abs() < 1e-5, "half the diagonal");
+    }
+
+    #[test]
+    fn the_view_frames_the_whole_stage_box() {
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [10.0, 4.0, 10.0] };
+        let loaded = Loaded { geometry: Drawable { bounds: Some(bounds), ..Drawable::default() }, ..Loaded::default() };
+        let view = loaded.view(FRAMING).expect("the box is a view");
+        assert_eq!(view.target, bounds.centre(), "the camera looks at the box's centre");
+        let offset = [view.eye[0] - view.target[0], view.eye[1] - view.target[1], view.eye[2] - view.target[2]];
+        let distance = (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt();
+        // 60 degrees of vertical field of view fits a sphere of `radius` from 2 * radius away.
+        assert!((distance - 2.0 * bounds.radius()).abs() < 1e-3, "distance {distance}");
+        assert!(view.eye[1] > bounds.max[1], "the eye is above the box");
+        assert!(view.eye[0] != view.target[0] && view.eye[2] != view.target[2], "not straight down");
+        assert!(view.near > 0.0 && view.near < distance - bounds.radius(), "the near plane is before the box");
+        assert!(view.far > distance + bounds.radius(), "the far plane is past the box");
+        // The framing multiplier pulls back; out of range and non-finite values are clamped, never a broken camera.
+        let farther = loaded.view(2.0).expect("a view");
+        assert!(farther.near > view.near);
+        assert!((farther.far - view.far).abs() > 1.0);
+        assert_eq!(loaded.view(0.0).expect("a view").eye, loaded.view(0.25).expect("a view").eye);
+        assert_eq!(loaded.view(99.0).expect("a view").eye, loaded.view(4.0).expect("a view").eye);
+        assert_eq!(loaded.view(f32::NAN).expect("a view").eye, view.eye);
+    }
+
+    #[test]
+    fn a_non_finite_vertex_is_kept_out_of_the_box() {
+        let positions = [[0.0, 0.0, 0.0], [f32::NAN, 1.0, 2.0], [0.0, 0.0, 3.0]];
+        let vertices = vertex_bytes(&positions);
+        let indices = [0u8, 0, 1, 0, 2, 0];
+        let chunks = geometry_chunk(block(&positions, &indices, &vertices, vec![render_chunk(0, 0, 1)]));
+        let drawn = drawable(&chunks);
+        assert_eq!(drawn.non_finite, 1);
+        assert_eq!(drawn.positions.len(), 3, "the vertex is still submitted as the file holds it");
+        assert!(drawn.indices.is_empty(), "a triangle on the NaN vertex is not drawn");
+        assert_eq!(drawn.dropped, 1);
+        assert_eq!(drawn.bounds, Some(Bounds { min: [0.0, 0.0, 0.0], max: [0.0, 0.0, 3.0] }), "the NaN is no corner");
+        assert!(drawn.bounds.is_some_and(|bounds| bounds.centre().iter().all(|value| value.is_finite())));
     }
 
     #[test]
@@ -406,7 +807,8 @@ mod tests {
         let install = temp("variants");
         let maps = install.join("Maps");
         std::fs::create_dir_all(&maps).expect("a maps folder");
-        for name in ["Track-4_O.lbs", "track-4_M.lbs", "track-4_E.ini", "track-40_O.lbs", "track-4_O.trk", "Clouds.lbs"] {
+        for name in ["Track-4_O.lbs", "track-4_M.lbs", "track-4_E.ini", "track-40_O.lbs", "track-4_O.trk", "Clouds.lbs"]
+        {
             std::fs::write(maps.join(name), b"x").expect("a file");
         }
         let index = Index::of(&maps);
