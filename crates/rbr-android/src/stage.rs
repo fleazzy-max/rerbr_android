@@ -328,6 +328,68 @@ mod tests {
         assert!(lines.starts_with("maps: 1 folders, 1 files"), "{lines}");
     }
 
+    /// A `.lbs` with one geometry block that draws `triangles` from three vertices, framed as the format's own tests
+    /// frame one: a 16-byte header, then the block's views, its render chunk and its bounds.
+    fn stage_bytes(triangles: u32) -> Vec<u8> {
+        fn put(rec: &mut [u8], at: usize, value: u32) {
+            rec[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        fn words(values: &[u32]) -> Vec<u8> {
+            values.iter().flat_map(|value| value.to_le_bytes()).collect()
+        }
+        fn floats(values: &[f32]) -> Vec<u8> {
+            values.iter().flat_map(|value| value.to_le_bytes()).collect()
+        }
+
+        let mut record = vec![0u8; rbr_formats::lbs::RENDER_CHUNK_LEN];
+        put(&mut record, 0x00, 0);
+        put(&mut record, 0x04, 12);
+        put(&mut record, 0x08, 5);
+        put(&mut record, 0x0c, 0);
+        put(&mut record, 0x10, triangles);
+        put(&mut record, 0x14, 3);
+        record[0x1c..0x28].copy_from_slice(&floats(&[0.5, 0.5, 0.0]));
+        record[0x28..0x34].copy_from_slice(&floats(&[0.5, 0.5, 0.0]));
+        record[0x35] = 1;
+        put(&mut record, 0x38, 2);
+        put(&mut record, 0x44, 0);
+        record[0x6c] = 2;
+
+        let mut payload = words(&[1, 0x4100_0000]);
+        payload.extend(words(&[3]));
+        payload.extend([0u8, 0, 1, 0, 2, 0]);
+        payload.extend(words(&[3]));
+        payload.extend(floats(&[0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]));
+        for _ in 1..9 {
+            payload.extend(words(&[0, 0]));
+        }
+        payload.extend(words(&[1]));
+        payload.extend(&record);
+        payload.extend(floats(&[0.5, 0.5, 0.0, 0.5, 0.5, 0.0]));
+
+        let mut file = Vec::new();
+        file.extend_from_slice(&8u32.to_le_bytes());
+        file.extend_from_slice(&1u32.to_le_bytes());
+        file.extend_from_slice(&0u32.to_le_bytes());
+        file.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        file.extend_from_slice(&payload);
+        file
+    }
+
+    #[test]
+    fn a_stage_that_is_there_parses_and_counts_its_triangles() {
+        // The whole path at once: `Tracks.ini`'s map, the variant it resolves to, the case-insensitive file, the parse
+        // and the count. This is what the phone will do with a real stage.
+        let install = temp("parses");
+        let maps = install.join("Maps");
+        std::fs::create_dir_all(&maps).expect("a maps folder");
+        std::fs::write(maps.join("Track-4_E.lbs"), stage_bytes(7)).expect("a stage file");
+        let summary = probe(&install, "Maps\\track-4").expect("the stage reads");
+        assert_eq!(summary.file, "track-4_E");
+        assert_eq!((summary.meshes, summary.chunks, summary.vertices, summary.triangles), (1, 1, 3, 7));
+        assert_eq!(summary.counts(), "1 meshes, 7 triangles");
+    }
+
     #[test]
     fn a_tracks_ini_name_gives_its_map_number() {
         assert_eq!(map_number("Maps\\track-4"), Some(4));
