@@ -600,3 +600,70 @@ I physics: 777 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
 I physics: 830 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
 I physics: 881 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
 I suspended
+I rbr-android 0.1.0-alpha.10 starting
+I log: /storage/emulated/0/Android/media/dev.rerbr.android/rbr/logs/crash.log (copy: /data/user/0/dev.rerbr.android/files/logs/crash.log)
+I overlay: on
+I backend: Vulkan
+I adapter: AdapterInfo { name: "PowerVR Rogue GE8320", vendor: 4112, device: 571490328, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "PowerVR Rogue Vulkan Driver", driver_info: "1.13@5776728", backend: Vulkan, subgroup_min_size: 4, subgroup_max_size: 128, transient_saves_memory: Some(false), limit_bucket: None }
+I adapter limits: texture 4096x4096, array layers 2048, buffer 1073741824 bytes, storage buffer 134217728 bytes
+I quality: low (render scale 0.50, 1 frames in flight, chosen from the adapter's name)
+I surface 778x360 Rgba8UnormSrgb of a 1555x720 screen, at most 4096 on a side
+I touch layout: steering 0.45, deadzone 0.08, sensitivity 1.00, brake [0.55, 0.0, 0.45, 0.5], throttle [0.55, 0.5, 0.45, 0.5], handbrake [0.44, 0.0, 0.12, 0.2]
+I window and surface ready
+I content: base only · limits: texture 4096 px, 512 MB · base /storage/emulated/0/Android/media/dev.rerbr.android/rbr · car list /storage/emulated/0/Android/media/dev.rerbr.android/rbr/Cars/Cars.ini · texture limit 4096 px
+I game files: /storage/emulated/0/Android/media/dev.rerbr.android/rbr — all there, NGP physics: there
+I game lists: 8 cars, 68 stages (first car: Cars\xsara\xsara.sgc, first stage: Maps\track-4)
+I maps: 0 folders, 712 files in /storage/emulated/0/Android/media/dev.rerbr.android/rbr/Maps
+I maps folders: 
+I maps files: Clouds.ini, Clouds.lbs, Clouds.trk, Clouds_textures.rbz, PS_Arctic.ini, PS_Arctic_LOW.ini, PS_Australia.ini, PS_Australia_LOW.ini
+I maps track*: TrackSettings.ini, Tracks.ini, track-10_O.col, track-10_O.dls, track-10_O.fnc, track-10_O.ini, track-10_O.lbs, track-10_O.mat, track-10_O.trk, track-10_O_textures.rbz, track-11_O.col, track-11_O.dls, track-11_O.fnc, track-11_O.ini, track-11_O.lbs, track-11_O.mat, track-11_O.trk, track-11_O_textures.rbz, track-12_O.col, track-12_O.dls, track-12_O.fnc, track-12_O.ini, track-12_O.lbs, track-12_O.mat, track-12_O.trk, track-12_O_textures.rbz, track-13_O.col, track-13_O.dls, track-13_O.fnc, track-13_O.ini, track-13_O.lbs, track-13_O.mat, track-13_O.trk, track-13_O_textures.rbz, track-14_O.col, track-14_O.dls, track-14_O.fnc, track-14_O.ini, track-14_O.lbs, track-14_O.mat, track-14_O.trk, track-14_O_textures.rbz, track-15_O.col, track-15_O.dls, track-15_O.fnc, track-15_O.ini, track-15_O.lbs, track-15_O.mat, track-15_O.trk, track-15_O_textures.rbz, track-20_N.col, track-20_N.dls, track-20_N.fnc, track-20_N.ini, track-20_N.lbs, track-20_N.mat, track-20_N.trk, track-20_N_textures.rbz, track-20_O.col, track-20_O.dls
+I stage try: Maps\track-4: track-4.lbs: not in /storage/emulated/0/Android/media/dev.rerbr.android/rbr/Maps (712 files there)
+I stage try: Maps\track-5: track-5.lbs: not in /storage/emulated/0/Android/media/dev.rerbr.android/rbr/Maps (712 files there)
+I stage try: Maps\track-10: track-10.lbs: not in /storage/emulated/0/Android/media/dev.rerbr.android/rbr/Maps (712 files there)
+I stage try: Maps\track-11: track-11.lbs: not in /storage/emulated/0/Android/media/dev.rerbr.android/rbr/Maps (712 files there)
+I stage try: Maps\track-12: track-12.lbs: not in /storage/emulated/0/Android/media/dev.rerbr.android/rbr/Maps (712 files there)
+I stage try: Maps\track-13: track-13.lbs: not in /storage/emulated/0/Android/media/dev.rerbr.android/rbr/Maps (712 files there)
+I stage try: Maps\track-14: track-14.lbs: not in /storage/emulated/0/Android/media/dev.rerbr.android/rbr/Maps (712 files there)
+I stage try: Maps\track-15: track-15.lbs: not in /storage/emulated/0/Android/media/dev.rerbr.android/rbr/Maps (712 files there)
+E stage: none of the first stages in the list could be read
+I stage line: stage: track-4 - track-4.lbs: not in /storage/emulated/0/Android/media/dev.rerbr.android/rbr/Maps (712 files there)
+I physics: 0 steps, cube at (0.00, 2.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I scene: 778x360, draw distance 40 m, textures up to 4096 px
+I first frame presented
+I surface 778x360 of a 1555x720 screen
+I physics: 51 steps, cube at (0.00, 0.70, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 103 steps, cube at (0.00, 0.34, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 156 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 209 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 259 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 310 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 362 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 413 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 464 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 515 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 29.3 over 5.0 s, 147 frames, worst 5.2
+I physics: 568 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 620 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 670 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 722 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 775 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 826 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 877 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 930 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 981 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 28.9 over 5.0 s, 145 frames, worst 12.1
+I physics: 1033 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1084 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1137 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1188 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1238 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1289 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1340 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1390 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1440 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1492 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 29.3 over 5.0 s, 147 frames, worst 16.4
+I physics: 1543 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1597 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1647 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I suspended

@@ -543,15 +543,9 @@ impl Shell {
                     // reason — a file and a function (`track-4.lbs: not found`, `lbs::parse: …`), not a shrug.
                     self.stage_line = match &winner {
                         Some((id, summary)) => {
-                            let name = self
-                                .lists
-                                .as_ref()
-                                .and_then(|lists| {
-                                    let index = lists.stage_ids.iter().position(|candidate| candidate == id)?;
-                                    lists.stage_names.get(index).cloned().flatten()
-                                })
-                                .unwrap_or_else(|| rbr_formats::stage_files::name(id).to_owned());
-                            format!("stage: {} - {}", crate::text::plain(&name), summary.counts())
+                            // The real file the geometry came from (`track-4_E`), not the map the list names.
+                            logging::info(&format!("stage: {id} read from {}.lbs", summary.file));
+                            format!("stage: {} - {}", crate::text::plain(&summary.file), summary.counts())
                         }
                         None => {
                             let first = reports.first().cloned().unwrap_or_else(|| "no stage in the list".to_owned());

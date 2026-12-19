@@ -8,6 +8,8 @@ use std::path::Path;
 /// What a stage's geometry turned out to be.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Summary {
+    /// The file the geometry came from, without its extension (`track-4_E`).
+    pub file: String,
     /// Geometry blocks, the stage's meshes.
     pub meshes: usize,
     /// Draw chunks, which is what the renderer will draw one call each.
@@ -63,6 +65,25 @@ impl Index {
         Index { files }
     }
 
+    pub fn len(&self) -> usize {
+        self.files.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    /// The names as the install spells them, sorted.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        let mut names: Vec<&str> = self
+            .files
+            .values()
+            .filter_map(|path| path.file_name().and_then(|name| name.to_str()))
+            .collect();
+        names.sort_unstable();
+        names.into_iter()
+    }
+
     pub fn get(&self, file: &str) -> Option<&std::path::Path> {
         self.files.get(&file.to_lowercase()).map(std::path::PathBuf::as_path)
     }
@@ -82,6 +103,57 @@ impl Index {
     }
 }
 
+/// The map number a `Tracks.ini` name gives: `Maps\track-4` and `track-4_O` both give 4.
+///
+/// `Tracks.ini` names a map and not a variant — `Maps\track-4` — while every file on disk is one variant,
+/// `track-4_O.lbs`. The number is the whole of what the list says about the file.
+pub fn map_number(stage: &str) -> Option<u32> {
+    let cleaned = crate::game::clean(stage);
+    let name = rbr_formats::stage_files::name(&cleaned);
+    let rest = name.strip_prefix("track-").or_else(|| name.strip_prefix("Track-"))?;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// The variants of `number` that exist in `index`, sorted: `E`, `M`, `N`, `O`, `S` for the game's five.
+///
+/// The desktop's `Catalog::scan` collects `track-<n>_<L>.lbs` into a map's stages and sorts them by letter; the
+/// launcher then loads `map.stages.first()`. So the choice is not `_O` and not a guess: it is the lowest letter the
+/// install has.
+pub fn variants(index: &Index, number: u32) -> Vec<char> {
+    let prefix = format!("track-{number}_");
+    let mut letters: Vec<char> = index
+        .names()
+        .filter_map(|name| {
+            // The install's own spelling is capitalised as Windows wrote it, so the name is lowered before matching.
+            let lower = name.to_ascii_lowercase();
+            let stem = lower.strip_suffix(".lbs")?;
+            let rest = stem.strip_prefix(&prefix)?;
+            let mut letters = rest.chars();
+            match (letters.next(), letters.next()) {
+                (Some(letter), None) => Some(letter.to_ascii_uppercase()),
+                _ => None,
+            }
+        })
+        .collect();
+    letters.sort_unstable();
+    letters.dedup();
+    letters
+}
+
+/// The variant the desktop would load: `track-<number>_<lowest letter>`.
+pub fn resolve(index: &Index, stage: &str) -> Result<String, String> {
+    let number = map_number(stage).ok_or_else(|| format!("{stage}: no track-<number> in the name"))?;
+    let letters = variants(index, number);
+    match letters.first() {
+        Some(letter) => Ok(format!("track-{number}_{letter}")),
+        None => Err(format!(
+            "track-{number}: no track-{number}_<letter>.lbs among {} files",
+            index.len()
+        )),
+    }
+}
+
 /// Reads a stage's geometry the way the desktop does — `<name>.lbs`, matched ignoring case in the folder the name
 /// points at — and counts it.
 ///
@@ -96,17 +168,22 @@ pub fn probe(install: &Path, stage: &str) -> Result<Summary, String> {
         Some(parent) => (parent.to_path_buf(), rbr_formats::stage_files::name(&id).to_owned()),
         None => (maps.clone(), id.clone()),
     };
-    let wanted = format!("{file}.lbs");
     let index = Index::of(&dir);
+    // `Tracks.ini` names a map, the files are variants of it: the lowest letter that exists is the one the desktop's
+    // launcher loads (`Catalog::scan` sorts a map's stages by letter, `preview` takes the first).
+    let file = resolve(&index, &file)?;
+    let wanted = format!("{file}.lbs");
     let path = index
         .get(&wanted)
-        .ok_or_else(|| format!("{wanted}: not in {} ({} files there)", dir.display(), index.files.len()))?;
+        .ok_or_else(|| format!("{wanted}: not in {} ({} files there)", dir.display(), index.len()))?;
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if rbr_formats::stage_files::encrypted(&bytes) {
         return Err(format!("{}: encrypted by RallySimFans (not readable)", path.display()));
     }
     let parsed = rbr_formats::lbs::parse(&bytes).map_err(|e| format!("lbs::parse on {}: {e}", path.display()))?;
-    Ok(count(&parsed.chunks, bytes.len()))
+    let mut summary = count(&parsed.chunks, bytes.len());
+    summary.file = file;
+    Ok(summary)
 }
 
 /// Counts the geometry in a parsed `.lbs`. Apart from the file so it can be tested without one.
@@ -154,7 +231,8 @@ pub fn layout(install: &Path) -> Vec<String> {
     // The names that look like stages, up to sixty: what the install actually calls them, which is the one fact a
     // naming fault needs and the log can carry.
     let index = Index::of(&maps);
-    lines.push(format!("maps track*: {}", index.containing("track", 60).join(", ")));
+    // Every name that looks like a stage, uncut: the point is to see the naming itself.
+    lines.push(format!("maps track*: {}", index.containing("track", usize::MAX).join(", ")));
     for folder in take(&folders, 3) {
         let mut inner = Vec::new();
         if let Ok(entries) = std::fs::read_dir(maps.join(&folder)) {
@@ -181,7 +259,15 @@ pub fn try_stages(install: &Path, ids: &[String], limit: usize) -> (Option<(Stri
     for id in ids.iter().take(limit) {
         match probe(install, id) {
             Ok(summary) => {
-                reports.push(format!("{id}: {} bytes, {} meshes, {} triangles", summary.bytes, summary.meshes, summary.triangles));
+                // The requested id, the file it resolved to, and the counts: the three facts a naming fault needs.
+                let index = Index::of(install.join("Maps").as_path());
+                let letters: String = map_number(id)
+                    .map(|number| variants(&index, number).iter().collect::<String>())
+                    .unwrap_or_default();
+                reports.push(format!(
+                    "{id} -> {} (variants: {letters}): {} bytes, {} meshes, {} triangles",
+                    summary.file, summary.bytes, summary.meshes, summary.triangles
+                ));
                 return (Some((id.clone(), summary)), reports);
             }
             Err(e) => reports.push(format!("{id}: {e}")),
@@ -221,12 +307,12 @@ mod tests {
 
     #[test]
     fn an_empty_stage_counts_as_nothing() {
-        assert_eq!(count(&[], 12), Summary { meshes: 0, chunks: 0, vertices: 0, triangles: 0, bytes: 12 });
+        assert_eq!(count(&[], 12), Summary { bytes: 12, ..Summary::default() });
     }
 
     #[test]
     fn the_counts_read_as_one_short_line() {
-        let summary = Summary { meshes: 37, chunks: 90, vertices: 12_345, triangles: 6_789, bytes: 900_000 };
+        let summary = Summary { meshes: 37, chunks: 90, vertices: 12_345, triangles: 6_789, bytes: 900_000, ..Summary::default() };
         assert_eq!(summary.counts(), "37 meshes, 6789 triangles");
     }
 
@@ -240,6 +326,56 @@ mod tests {
         assert!(lines.contains("101-Autiovaara II"), "{lines}");
         assert!(lines.contains("track-4.lbs"), "{lines}");
         assert!(lines.starts_with("maps: 1 folders, 1 files"), "{lines}");
+    }
+
+    #[test]
+    fn a_tracks_ini_name_gives_its_map_number() {
+        assert_eq!(map_number("Maps\\track-4"), Some(4));
+        assert_eq!(map_number("\"Maps\\track-4\""), Some(4));
+        assert_eq!(map_number("track-4_O"), Some(4));
+        assert_eq!(map_number("Track-101_O"), Some(101));
+        assert_eq!(map_number("Clouds"), None);
+        assert_eq!(map_number("Maps\\Clouds"), None);
+    }
+
+    #[test]
+    fn the_variants_are_the_letters_the_install_has() {
+        // The A04e's install: several letters per map, and files of other maps that must not be counted.
+        let install = temp("variants");
+        let maps = install.join("Maps");
+        std::fs::create_dir_all(&maps).expect("a maps folder");
+        for name in ["Track-4_O.lbs", "track-4_M.lbs", "track-4_E.ini", "track-40_O.lbs", "track-4_O.trk", "Clouds.lbs"] {
+            std::fs::write(maps.join(name), b"x").expect("a file");
+        }
+        let index = Index::of(&maps);
+        assert_eq!(variants(&index, 4), vec!['M', 'O'], "only .lbs, only map 4, sorted");
+        assert_eq!(variants(&index, 40), vec!['O']);
+        assert!(variants(&index, 5).is_empty());
+    }
+
+    #[test]
+    fn the_lowest_letter_is_the_variant_the_desktop_loads() {
+        // Catalog::scan sorts a map's stages by letter and the launcher loads the first.
+        let install = temp("lowest");
+        let maps = install.join("Maps");
+        std::fs::create_dir_all(&maps).expect("a maps folder");
+        for name in ["track-4_O.lbs", "track-4_N.lbs", "track-4_S.lbs"] {
+            std::fs::write(maps.join(name), b"x").expect("a file");
+        }
+        let index = Index::of(&maps);
+        assert_eq!(resolve(&index, "Maps\\track-4").as_deref(), Ok("track-4_N"));
+    }
+
+    #[test]
+    fn a_map_with_no_variant_says_so() {
+        let install = temp("no-variant");
+        let maps = install.join("Maps");
+        std::fs::create_dir_all(&maps).expect("a maps folder");
+        std::fs::write(maps.join("track-5.ini"), b"x").expect("a file");
+        let index = Index::of(&maps);
+        let error = resolve(&index, "Maps\\track-5").expect_err("no .lbs for map 5");
+        assert!(error.contains("no track-5_<letter>.lbs"), "{error}");
+        assert!(error.contains("1 files"), "{error}");
     }
 
     #[test]
@@ -263,10 +399,10 @@ mod tests {
         let install = temp("case-probe");
         let maps = install.join("Maps");
         std::fs::create_dir_all(&maps).expect("a maps folder");
-        std::fs::write(maps.join("Track-4.LBS"), b"not really a stage").expect("a stage file");
+        std::fs::write(maps.join("Track-4_E.LBS"), b"not really a stage").expect("a stage file");
         let error = probe(&install, "Maps\\track-4").expect_err("garbage is not geometry");
         assert!(error.contains("lbs::parse"), "{error}");
-        assert!(error.contains("Track-4.LBS"), "the error names the file it read: {error}");
+        assert!(error.contains("Track-4_E.LBS"), "the error names the file it read: {error}");
     }
 
     #[test]
@@ -276,8 +412,8 @@ mod tests {
         std::fs::create_dir_all(&maps).expect("a maps folder");
         std::fs::write(maps.join("Clouds.lbs"), b"x").expect("a file");
         let error = probe(&install, "Maps\\track-4").expect_err("no such stage");
-        assert!(error.contains("not in"), "{error}");
-        assert!(error.contains("1 files there"), "the folder was listed: {error}");
+        assert!(error.contains("no track-4_<letter>.lbs"), "{error}");
+        assert!(error.contains("1 files"), "the folder was listed: {error}");
     }
 
     #[test]
