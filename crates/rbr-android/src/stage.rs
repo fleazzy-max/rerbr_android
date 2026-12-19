@@ -106,6 +106,17 @@ pub const FRAMING_RANGE: std::ops::RangeInclusive<f32> = 0.25..=4.0;
 /// The default framing multiplier: the stage's box fills the view.
 pub const FRAMING: f32 = 1.0;
 
+/// The stage view's eye height above the start pose, in metres: the driver's eye.
+pub const EYE_HEIGHT: f32 = 1.2;
+/// How far behind the start pose the eye sits at framing 1.0, in metres.
+pub const BACK_OFF: f32 = 6.0;
+/// How far ahead of the start pose the view looks at framing 1.0, in metres.
+pub const AHEAD: f32 = 40.0;
+/// The height above the start pose that the view looks at, in metres.
+pub const TARGET_HEIGHT: f32 = 0.6;
+/// The near plane of the start view: the eye is 1.2 m above the road, so nothing is wanted closer than this.
+pub const NEAR: f32 = 0.3;
+
 /// A stage read and kept: what it is, its triangles, and where the car starts.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Loaded {
@@ -129,6 +140,24 @@ impl Loaded {
             if framing.is_finite() { framing.clamp(*FRAMING_RANGE.start(), *FRAMING_RANGE.end()) } else { FRAMING };
         let centre = bounds.centre();
         let radius = bounds.radius().max(1.0);
+        // The stage's own start pose is where the game puts the car, so the view is taken from there and looks into the
+        // stage: that shows the road the player will drive. Fitting the whole box instead put the eye two radii out —
+        // 660 m on track-4 — and a corridor stage seen from that far is two thin ribbons against the sky, which is
+        // exactly what the phone showed.
+        if let Some(start) = self.start.filter(|start| start.iter().all(|value| value.is_finite())) {
+            let (dx, dz) = (centre[0] - start[0], centre[2] - start[2]);
+            let flat = (dx * dx + dz * dz).sqrt();
+            // Towards the box's centre; a start in the middle has no direction of its own, so the game's +Z is used.
+            let (fx, fz) = if flat > 1.0 { (dx / flat, dz / flat) } else { (0.0, 1.0) };
+            let back = BACK_OFF * framing;
+            let eye = [start[0] - fx * back, start[1] + EYE_HEIGHT, start[2] - fz * back];
+            let ahead = AHEAD * framing.max(1.0);
+            let target = [start[0] + fx * ahead, start[1] + TARGET_HEIGHT, start[2] + fz * ahead];
+            // The farthest corner of the box still lies in front of the far plane, so no part of the stage is clipped.
+            let far = corner_distance(&bounds, eye) * 1.1 + 1.0;
+            return Some(View { eye, target, near: NEAR, far });
+        }
+        // No start pose: fit the whole box, from a diagonal so the view is never straight down and the relief shows.
         // A sphere of `radius` seen from `distance` covers 2*asin(radius/distance); fit it in the field of view.
         let fit = radius / (FOV_Y * 0.5).sin();
         let distance = (fit * framing).max(radius * 1.05);
@@ -147,6 +176,20 @@ impl Loaded {
             far: distance + radius * 2.0 + 1.0,
         })
     }
+}
+
+/// The distance from `eye` to the farthest corner of `bounds`.
+fn corner_distance(bounds: &Bounds, eye: [f32; 3]) -> f32 {
+    let mut far = 0.0f32;
+    for x in [bounds.min[0], bounds.max[0]] {
+        for y in [bounds.min[1], bounds.max[1]] {
+            for z in [bounds.min[2], bounds.max[2]] {
+                let offset = [x - eye[0], y - eye[1], z - eye[2]];
+                far = far.max((offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt());
+            }
+        }
+    }
+    far
 }
 
 /// The name a reader opens, from the name `Tracks.ini` gives.
@@ -774,6 +817,58 @@ mod tests {
         assert_eq!(loaded.view(0.0).expect("a view").eye, loaded.view(0.25).expect("a view").eye);
         assert_eq!(loaded.view(99.0).expect("a view").eye, loaded.view(4.0).expect("a view").eye);
         assert_eq!(loaded.view(f32::NAN).expect("a view").eye, view.eye);
+    }
+
+    #[test]
+    fn a_stage_with_a_start_is_seen_from_the_start_looking_into_it() {
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [100.0, 10.0, 200.0] };
+        let start = [0.0, 0.0, 0.0];
+        let loaded = Loaded {
+            geometry: Drawable { bounds: Some(bounds), ..Drawable::default() },
+            start: Some(start),
+            ..Loaded::default()
+        };
+        let view = loaded.view(FRAMING).expect("a view");
+        let behind = ((start[0] - view.eye[0]).powi(2) + (start[2] - view.eye[2]).powi(2)).sqrt();
+        assert!((behind - BACK_OFF).abs() < 1e-3, "the eye is {behind} m behind the start");
+        assert!((view.eye[1] - (start[1] + EYE_HEIGHT)).abs() < 1e-6, "the eye is a driver's height above it");
+        assert!(view.target[2] > start[2], "the view looks into the stage: {:?}", view.target);
+        assert_eq!(view.near, NEAR);
+        let far_corner = bounds.max;
+        let offset = [far_corner[0] - view.eye[0], far_corner[1] - view.eye[1], far_corner[2] - view.eye[2]];
+        let distance = (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt();
+        assert!(view.far > distance, "far {} reaches the farthest corner at {distance}", view.far);
+        // The framing multiplier pulls the eye back, and out of range or non-finite values are clamped.
+        let farther = loaded.view(2.0).expect("a view");
+        assert!(farther.eye[2] < view.eye[2], "framing 2 is farther back");
+        assert_eq!(loaded.view(0.0).expect("a view").eye, loaded.view(0.25).expect("a view").eye);
+        assert_eq!(loaded.view(f32::NAN).expect("a view").eye, view.eye);
+    }
+
+    #[test]
+    fn a_start_in_the_middle_of_the_box_looks_along_the_games_forward() {
+        let bounds = Bounds { min: [-10.0, 0.0, -10.0], max: [10.0, 10.0, 10.0] };
+        let loaded = Loaded {
+            geometry: Drawable { bounds: Some(bounds), ..Drawable::default() },
+            start: Some([0.0, 0.0, 0.0]),
+            ..Loaded::default()
+        };
+        let view = loaded.view(FRAMING).expect("a view");
+        assert!((view.eye[2] + BACK_OFF).abs() < 1e-3, "behind the start on -Z: {:?}", view.eye);
+        assert!(view.target[2] > 0.0, "and looking along +Z");
+    }
+
+    #[test]
+    fn a_start_that_is_not_a_number_falls_back_to_the_box() {
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [10.0, 4.0, 10.0] };
+        let loaded = Loaded {
+            geometry: Drawable { bounds: Some(bounds), ..Drawable::default() },
+            start: Some([f32::NAN, 0.0, 0.0]),
+            ..Loaded::default()
+        };
+        let view = loaded.view(FRAMING).expect("a view");
+        assert!(view.eye[1] > bounds.max[1], "the box fit puts the eye above it");
+        assert_eq!(view.target, bounds.centre());
     }
 
     #[test]

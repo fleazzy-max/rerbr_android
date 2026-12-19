@@ -696,7 +696,7 @@ impl Shell {
                              fallback",
                         ),
                         Ok(triangles) => logging::info(&format!(
-                            "stage: {triangles} triangles from {} positions, eye ({:.1}, {:.1}, {:.1}) -> centre \
+                            "stage: {triangles} triangles from {} positions, eye ({:.1}, {:.1}, {:.1}) -> target \
                              ({:.1}, {:.1}, {:.1}), near {:.1} m, far {:.1} m",
                             loaded.geometry.positions.len(),
                             view.eye[0],

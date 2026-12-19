@@ -11,7 +11,7 @@ pub const TEMPLATE: &str = "\
 
 # quality = low       low, medium or high; without it the level comes from the GPU
 # game = /storage/emulated/0/Games/Richard Burns Rally    the folder holding Cars/ and Maps/
-# stage_camera = 1.0  the stage view's distance: 0.25 close, 4 far, 1 fills the view
+# stage_camera = 1.0  how far behind the stage start the eye sits: 0.25 close, 4 far, 1 is six metres
 # crash_test = 1      raises SIGSEGV two seconds after the first frame, to check the crash log
 ";
 
@@ -33,7 +33,8 @@ pub fn off(text: &str, key: &str) -> bool {
     value(text, key).is_some_and(|value| matches!(value.to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off"))
 }
 
-/// `stage_camera`: the diagnostic stage camera's distance multiplier, within [`crate::stage::FRAMING_RANGE`].
+/// `stage_camera`: how far behind the stage's start pose the eye sits, as a multiple of [`crate::stage::BACK_OFF`],
+/// within [`crate::stage::FRAMING_RANGE`].
 ///
 /// A missing, unreadable, non-finite or out-of-range value is the default, never a camera the phone cannot use. The
 /// file is read at every start, so editing it and reopening the app is enough to change the view.
