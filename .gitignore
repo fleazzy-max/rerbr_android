@@ -21,3 +21,6 @@ __pycache__/
 
 # A crash log the requester shared; it is evidence to read, not a file for the repository.
 /a04e-crash-log.zip
+
+# The phone's crash log is evidence to read, not a file for the repository.
+/crash.log
