@@ -46,6 +46,9 @@ pub struct Drawable {
     pub positions: Vec<[f32; 3]>,
     /// Three indices a triangle, into `positions`.
     pub indices: Vec<u32>,
+    /// The texture id each triangle's draw named first, one a triangle; `u32::MAX` when its draw named none. A tint
+    /// derived from it separates the stage's surfaces, and nothing is read into the number beyond identity.
+    pub materials: Vec<u32>,
     /// Triangles left out because an index named a vertex its view does not have, or a vertex that is not finite.
     pub dropped: usize,
     /// The caps cut the geometry short.
@@ -57,6 +60,14 @@ pub struct Drawable {
 }
 
 impl Drawable {
+    /// How many different materials the stage's triangles use.
+    pub fn distinct_materials(&self) -> usize {
+        let mut ids: Vec<u32> = self.materials.clone();
+        ids.sort_unstable();
+        ids.dedup();
+        ids.len()
+    }
+
     pub fn triangles(&self) -> usize {
         self.indices.len() / 3
     }
@@ -398,6 +409,7 @@ fn drawable_within(chunks: &[rbr_formats::lbs::Chunk<'_>], max_vertices: usize, 
             for draw in &block.chunks {
                 let Some(view) = block.views.get(draw.view).copied().flatten() else { continue };
                 let Some(base) = bases.get(draw.view).copied().flatten() else { continue };
+                let material = draw.textures.first().copied().unwrap_or(u32::MAX);
                 let start = draw.start_index as usize;
                 let wanted = draw.prim_count as usize;
                 // Only triangles whose indices exist are walked: a corrupt count cannot make the loop long.
@@ -414,6 +426,7 @@ fn drawable_within(chunks: &[rbr_formats::lbs::Chunk<'_>], max_vertices: usize, 
                             {
                                 if out.indices.len() + 3 <= max_indices {
                                     out.indices.extend([a as u32, b as u32, c as u32]);
+                                    out.materials.push(material);
                                 } else {
                                     out.truncated = true;
                                 }

@@ -375,7 +375,7 @@ impl Scene {
         if triangles == 0 || geometry.positions.is_empty() || geometry.bounds.is_none() {
             return Ok(0);
         }
-        let vertices = stage_vertices(&geometry.positions, &geometry.indices);
+        let vertices = stage_vertices(&geometry.positions, &geometry.indices, &geometry.materials);
         let indices = &geometry.indices[..triangles * 3];
         let vertex_bytes = (vertices.len() * std::mem::size_of::<Vertex>()) as u64;
         let index_bytes = (indices.len() * std::mem::size_of::<u32>()) as u64;
@@ -610,7 +610,17 @@ pub fn cube(height: f32) -> Vec<Vertex> {
 
 /// The stage's positions as the scene's vertices, all in the one unlit colour it is drawn with until it has textures.
 /// The stage's vertices with a shade from the face normals the indices give them.
-fn stage_vertices(positions: &[[f32; 3]], indices: &[u32]) -> Vec<Vertex> {
+fn stage_vertices(positions: &[[f32; 3]], indices: &[u32], materials: &[u32]) -> Vec<Vertex> {
+    // A vertex shared by two materials keeps the first one's tint: surfaces are separate meshes in practice, and a
+    // seam is a shade, not a fault.
+    let mut tints = vec![u32::MAX; positions.len()];
+    for (triangle, material) in indices.chunks_exact(3).zip(materials) {
+        for index in triangle {
+            if tints[*index as usize] == u32::MAX {
+                tints[*index as usize] = *material;
+            }
+        }
+    }
     let mut normals = vec![[0.0f32; 3]; positions.len()];
     for triangle in indices.chunks_exact(3) {
         let corners = [triangle[0] as usize, triangle[1] as usize, triangle[2] as usize];
@@ -627,22 +637,37 @@ fn stage_vertices(positions: &[[f32; 3]], indices: &[u32]) -> Vec<Vertex> {
     positions
         .iter()
         .zip(normals)
-        .map(|(position, normal)| Vertex { position: *position, colour: shade(normal) })
+        .zip(tints)
+        .map(|((position, normal), material)| Vertex { position: *position, colour: shade(normal, material) })
         .collect()
 }
 
 /// The stage's grey, darker where the face turns away from [`SUN`]; never black, so an unlit face still reads.
-fn shade(normal: [f32; 3]) -> [f32; 3] {
+fn shade(normal: [f32; 3], material: u32) -> [f32; 3] {
+    let base = tint(material);
     let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
     let sun = (SUN[0] * SUN[0] + SUN[1] * SUN[1] + SUN[2] * SUN[2]).sqrt();
     if !(length > 0.0) || !length.is_finite() || !sun.is_finite() || sun == 0.0 {
-        return STAGE;
+        return base;
     }
     let unit = [normal[0] / length, normal[1] / length, normal[2] / length];
     // The absolute dot: a stage's winding is not reliable, so a face is lit from whichever side it is seen.
     let lambert = ((unit[0] * SUN[0] + unit[1] * SUN[1] + unit[2] * SUN[2]) / sun).abs();
     let value = 0.30 + 0.70 * lambert;
-    [STAGE[0] * value, STAGE[1] * value, STAGE[2] * value]
+    [base[0] * value, base[1] * value, base[2] * value]
+}
+
+/// The colour a material id stands for: the stage grey moved a little per id, so two materials differ by more than a
+/// shade. A hash, not a random: the same id is the same colour on every run and every stage.
+fn tint(material: u32) -> [f32; 3] {
+    if material == u32::MAX {
+        return STAGE;
+    }
+    let hash = material.wrapping_mul(2_654_435_761).rotate_right(7);
+    let channel = |shift: u32| ((hash >> shift) & 0xFF) as f32 / 255.0;
+    // Between 0.72 and 1.08: a material is never black and never far past the grey.
+    let scale = |value: f32| 0.72 + 0.36 * value;
+    [STAGE[0] * scale(channel(0)), STAGE[1] * scale(channel(8)), STAGE[2] * scale(channel(16))]
 }
 
 #[cfg(test)]
@@ -771,7 +796,8 @@ mod tests {
             [2.0, 0.0, 1.0],
         ];
         let indices = [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7];
-        let vertices = stage_vertices(&positions, &indices);
+        let materials = [u32::MAX; 4];
+        let vertices = stage_vertices(&positions, &indices, &materials);
         assert_eq!(vertices.len(), positions.len());
         for (vertex, position) in vertices.iter().zip(positions) {
             assert_eq!(vertex.position, position, "a position is not moved or swapped");
@@ -786,13 +812,37 @@ mod tests {
     #[test]
     fn a_triangle_with_no_area_is_the_plain_colour_not_a_number() {
         let positions = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]];
-        let vertices = stage_vertices(&positions, &[0, 1, 2]);
+        let vertices = stage_vertices(&positions, &[0, 1, 2], &[u32::MAX]);
         assert_eq!(vertices[0].colour, STAGE);
         assert!(vertices.iter().all(|vertex| vertex.colour.iter().all(|channel| channel.is_finite())));
     }
 
     #[test]
+    fn each_material_gets_its_own_tint_and_the_same_material_keeps_it() {
+        // Two flat quads, one per material: the second's triangles carry a different id.
+        let positions =
+            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0], [2.0, 0.0, 0.0], [3.0, 0.0, 0.0], [3.0, 0.0, 1.0]];
+        let indices = [0, 1, 2, 3, 4, 5];
+        let vertices = stage_vertices(&positions, &indices, &[7, 9]);
+        assert_eq!(vertices[0].colour, vertices[1].colour, "one material, one colour");
+        assert_ne!(vertices[0].colour, vertices[3].colour, "two materials, two colours");
+        // The same id is the same colour on every stage, and no id is black or blown out.
+        let again = stage_vertices(&positions, &indices, &[7, 9]);
+        assert_eq!(again[3].colour, vertices[3].colour, "the tint is a hash of the id, not a random");
+        assert!(vertices.iter().all(|vertex| vertex.colour.iter().all(|channel| *channel > 0.1 && *channel < 1.0)));
+    }
+
+    #[test]
+    fn a_draw_that_names_no_texture_keeps_the_plain_grey() {
+        let positions = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+        let tinted = stage_vertices(&positions, &[0, 1, 2], &[4]);
+        let plain = stage_vertices(&positions, &[0, 1, 2], &[u32::MAX]);
+        assert_ne!(tinted[0].colour, plain[0].colour, "an id tints; no id does not");
+        assert_eq!(tint(u32::MAX), STAGE);
+    }
+
+    #[test]
     fn an_empty_stage_makes_no_vertices() {
-        assert!(stage_vertices(&[], &[]).is_empty());
+        assert!(stage_vertices(&[], &[], &[]).is_empty());
     }
 }

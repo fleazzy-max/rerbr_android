@@ -549,9 +549,10 @@ impl Shell {
                             ));
                             let geometry = &loaded.geometry;
                             logging::info(&format!(
-                                "stage geometry: {} positions, {} triangles, {} dropped{}, non-finite {}",
+                                "stage geometry: {} positions, {} triangles, {} materials, {} dropped{}, non-finite {}",
                                 geometry.positions.len(),
                                 geometry.triangles(),
+                                geometry.distinct_materials(),
                                 geometry.dropped,
                                 if geometry.truncated { " (cut short)" } else { "" },
                                 geometry.non_finite
