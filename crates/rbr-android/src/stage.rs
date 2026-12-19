@@ -25,6 +25,8 @@ impl Summary {
 /// open: the readers want `track-4` and find it in the install's `Maps`. A stage that really is named by a folder
 /// (RallySimFans) keeps its path, because its files are beside it and not in `Maps`.
 pub fn stage_id(_install: &Path, stage: &str) -> String {
+    // Whatever the caller holds, the name that reaches a reader is clean: quoted, padded, or both, is not a file name.
+    let stage = &crate::game::clean(stage);
     // The folder the name points at has to exist *as written*: `Maps\track-4` names a file in the install's `Maps`,
     // and a reader given the whole string looks for a `Maps` folder beside itself instead.
     let as_path = Path::new(stage);

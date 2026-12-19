@@ -508,3 +508,46 @@ I physics: 10586 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 
 I physics: 10637 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
 I physics: 10690 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
 I suspended
+I rbr-android 0.1.0-alpha.10 starting
+I log: /storage/emulated/0/Android/media/dev.rerbr.android/rbr/logs/crash.log (copy: /data/user/0/dev.rerbr.android/files/logs/crash.log)
+I overlay: on
+I backend: Vulkan
+I adapter: AdapterInfo { name: "PowerVR Rogue GE8320", vendor: 4112, device: 571490328, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "PowerVR Rogue Vulkan Driver", driver_info: "1.13@5776728", backend: Vulkan, subgroup_min_size: 4, subgroup_max_size: 128, transient_saves_memory: Some(false), limit_bucket: None }
+I adapter limits: texture 4096x4096, array layers 2048, buffer 1073741824 bytes, storage buffer 134217728 bytes
+I quality: low (render scale 0.50, 1 frames in flight, chosen from the adapter's name)
+I surface 778x360 Rgba8UnormSrgb of a 1555x720 screen, at most 4096 on a side
+I touch layout: steering 0.45, deadzone 0.08, sensitivity 1.00, brake [0.55, 0.0, 0.45, 0.5], throttle [0.55, 0.5, 0.45, 0.5], handbrake [0.44, 0.0, 0.12, 0.2]
+I window and surface ready
+I content: base only · limits: texture 4096 px, 512 MB · base /storage/emulated/0/Android/media/dev.rerbr.android/rbr · car list /storage/emulated/0/Android/media/dev.rerbr.android/rbr/Cars/Cars.ini · texture limit 4096 px
+I game files: /storage/emulated/0/Android/media/dev.rerbr.android/rbr — all there, NGP physics: there
+I game lists: 8 cars, 68 stages (first car: "Cars\xsara\xsara.sgc", first stage: "Maps\track-4")
+E stage "Maps\track-4": track-4".sgc: not found
+I stage line: stage: track-4  - track-4".sgc: not found
+I physics: 0 steps, cube at (0.00, 2.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I scene: 778x360, draw distance 40 m, textures up to 4096 px
+I first frame presented
+I surface 778x360 of a 1555x720 screen
+I physics: 51 steps, cube at (0.00, 0.70, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 102 steps, cube at (0.00, 0.35, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 153 steps, cube at (0.00, 0.01, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 203 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 256 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 307 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 359 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 409 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 459 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 509 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 30.7 over 5.0 s, 154 frames, worst 6.2
+I physics: 563 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 615 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 669 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 720 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 772 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 823 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 873 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 925 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 976 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 28.5 over 5.0 s, 143 frames, worst 12.0
+I physics: 1029 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1080 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I suspended

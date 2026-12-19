@@ -128,6 +128,20 @@ pub fn lists(folder: &Path) -> Result<Lists, String> {
     })
 }
 
+/// A value as the game means it: trimmed, and without the quotes an install may put round it.
+///
+/// The A04e's own `Tracks.ini` says `TrackName = "Maps\track-4"`, and the quote went into the file name the reader
+/// asked for — `track-4".sgc` — so the stage was never found. Every list value goes through this.
+pub fn clean(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let unquoted = trimmed
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .or_else(|| trimmed.strip_prefix('\'').and_then(|rest| rest.strip_suffix('\'')))
+        .unwrap_or(trimmed);
+    unquoted.trim().to_owned()
+}
+
 /// The names of the `prefix`-numbered sections in `relative`, the first section's name value first.
 fn read_list(folder: &Path, relative: &str, prefix: &str) -> Result<Vec<String>, String> {
     let path = resolve(folder, relative).ok_or_else(|| format!("{relative} is not there"))?;
@@ -148,7 +162,7 @@ fn read_list(folder: &Path, relative: &str, prefix: &str) -> Result<Vec<String>,
             .or_else(|| section.get("TrackName"))
             .or_else(|| section.get("FileName"))
             .unwrap_or(&section.name);
-        names.push(name.to_owned());
+        names.push(clean(name));
     }
     Ok(names)
 }
@@ -172,12 +186,12 @@ fn read_entries(folder: &Path, relative: &str, prefix: &str) -> Result<Vec<(Stri
         if !numbered {
             continue;
         }
-        let display = section.get("StageName").map(str::to_owned);
+        let display = section.get("StageName").map(clean);
         let id = section
             .get("FileName")
             .or_else(|| section.get("TrackName"))
-            .map(str::to_owned)
-            .unwrap_or_else(|| section.name.clone());
+            .map(clean)
+            .unwrap_or_else(|| clean(&section.name));
         entries.push((id, display));
     }
     Ok(entries)
@@ -288,6 +302,35 @@ mod tests {
         assert_eq!(lists.first_stage_name.as_deref(), Some("SS1"));
         assert_eq!(lists.stage_display().as_deref(), Some("SS1"));
         assert_eq!(lists.line(), "2 cars, 2 stages");
+    }
+
+    #[test]
+    fn a_quoted_value_is_read_without_its_quotes() {
+        // The A04e's own spelling: the quotes went into the file name and the stage was never found.
+        let folder = folder("quoted");
+        write(&folder, "Cars/Cars.ini");
+        std::fs::create_dir_all(folder.join("Maps")).expect("a maps folder");
+        std::fs::write(
+            folder.join("Maps/Tracks.ini"),
+            "[Map40]\nTrackName = \"Maps\\track-4\"\n\n[Map41]\nStageName = \"  Quoted Name  \"\nFileName = \"track-41_O\"\n",
+        )
+        .expect("a stage list");
+        let lists = lists(&folder).expect("the stage list reads");
+        assert_eq!(lists.first_stage.as_deref(), Some("Maps\\track-4"));
+        assert_eq!(lists.stage_display().as_deref(), Some("track-4"));
+        assert_eq!(clean("\"  spaced  \""), "spaced");
+        assert_eq!(clean("plain"), "plain");
+        assert_eq!(clean("  plain  "), "plain");
+        assert_eq!(clean("\'single\'"), "single");
+    }
+
+    #[test]
+    fn no_list_value_keeps_a_quote_or_a_stray_space() {
+        for raw in ["\"Maps\\track-4\"", "  \"track-4\"  ", "'track-4'", "\"\"", "track-4", " Maps\\track-4 "] {
+            let cleaned = clean(raw);
+            assert!(!cleaned.contains('"'), "{cleaned:?} from {raw:?} kept a quote");
+            assert_eq!(cleaned, cleaned.trim(), "{cleaned:?} from {raw:?} kept a space at an end");
+        }
     }
 
     #[test]
