@@ -732,6 +732,34 @@ mod tests {
     }
 
     #[test]
+    fn each_triangle_keeps_the_material_it_was_drawn_with() {
+        // One block, one view, two draws: the first names texture 7, the second names 9 and 11.
+        let positions = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0, 1.0]];
+        let indices = [0u8, 0, 1, 0, 2, 0, 2, 0, 1, 0, 3, 0];
+        let vertices = vertex_bytes(&positions);
+        let mut first = render_chunk(0, 0, 1);
+        first.textures = vec![7];
+        let mut second = render_chunk(0, 3, 1);
+        second.textures = vec![9, 11];
+        let chunks = geometry_chunk(block(&positions, &indices, &vertices, vec![first, second]));
+        let drawn = drawable(&chunks);
+        assert_eq!(drawn.triangles(), 2);
+        assert_eq!(drawn.materials, vec![7, 9], "one material a triangle, the first texture of its draw");
+        assert_eq!(drawn.distinct_materials(), 2);
+    }
+
+    #[test]
+    fn a_draw_that_names_no_texture_is_marked_as_having_none() {
+        let positions = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+        let indices = [0u8, 0, 1, 0, 2, 0];
+        let vertices = vertex_bytes(&positions);
+        let chunks = geometry_chunk(block(&positions, &indices, &vertices, vec![render_chunk(0, 0, 1)]));
+        let drawn = drawable(&chunks);
+        assert_eq!(drawn.materials, vec![u32::MAX]);
+        assert_eq!(drawn.distinct_materials(), 1);
+    }
+
+    #[test]
     fn a_blocks_chunk_becomes_the_triangles_it_names() {
         let positions = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 0.0, 3.0]];
         let vertices = vertex_bytes(&positions);
