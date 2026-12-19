@@ -181,3 +181,25 @@ then `PORTING.md`'s "Where milestone 3 stands" table.
 * **The toolchain is wiped between sessions**: reinstall with `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs
   | sh -s -- -y --default-toolchain 1.97.1 --profile minimal -c rustfmt -c clippy` and
   `rustup target add aarch64-linux-android` before trying to build locally.
+
+## Moving an unpushed commit between workspaces
+
+A commit made in one workspace is not visible in another: the object store is per-workspace, and this one has no
+other clone, worktree, bundle or patch on disk. Never rebuild such a commit from a description — the object is the
+only trustworthy copy. To move one, the workspace that holds it writes a bundle of exactly the missing range:
+
+```sh
+git bundle create /tmp/rerbr-missing.bundle 3f82d6c..4460f49
+```
+
+the file is copied over, and the receiving workspace verifies and imports it without touching a branch:
+
+```sh
+git bundle verify /tmp/rerbr-missing.bundle
+git fetch /tmp/rerbr-missing.bundle 4460f49ac13b7472543e83d48fe3b567d8efcb1e
+git log --oneline 3f82d6c..FETCH_HEAD
+```
+
+Write access is the `REPO_PAT` secret (a fine-grained token with `Contents: write` on `fleazzy-max/rerbr_android`).
+It is registered for this workspace and a push with it succeeds here; `GITHUB_TOKEN` is a read-only OAuth token and a
+push with it returns 403. Never paste a token into a conversation: register it as a secret instead.
