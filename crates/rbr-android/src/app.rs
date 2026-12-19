@@ -519,8 +519,23 @@ impl Shell {
                         .as_ref()
                         .and_then(|lists| lists.stage_display())
                         .unwrap_or_else(|| rbr_formats::stage_files::name(&stage).to_owned());
-                    self.stage_line = format!("stage: {}", crate::text::plain(&shown));
-                    logging::info(&format!("stage line: {} (files: {stage})", self.stage_line));
+                    let shown = crate::text::plain(&shown);
+                    // Step two: read the geometry and count it. A failure is a sentence on the same line, not a blank
+                    // screen and not a process that dies.
+                    match crate::stage::probe(folder, &stage) {
+                        Ok(summary) => {
+                            logging::info(&format!(
+                                "stage: {} bytes, {} meshes, {} vertices, {} triangles (files: {stage})",
+                                summary.bytes, summary.meshes, summary.vertices, summary.triangles
+                            ));
+                            self.stage_line = format!("stage: {shown} - {}", summary.counts());
+                        }
+                        Err(e) => {
+                            logging::error(&format!("stage {stage}: {e}"));
+                            self.stage_line = format!("stage: {shown} - {e}");
+                        }
+                    }
+                    logging::info(&format!("stage line: {}", self.stage_line));
                 }
             }
             Err(e) => logging::error(&format!("game lists: {e}")),
