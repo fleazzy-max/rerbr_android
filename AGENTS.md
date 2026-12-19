@@ -170,12 +170,14 @@ then `PORTING.md`'s "Where milestone 3 stands" table.
 * **Branch**: `android-arm64`. Push with `REPO_PAT`; never print it (`| sed "s/${REPO_PAT}/<redacted>/g"`).
 * **Last green build**: see the newest row in PORTING.md.
 * **Done**: start screen and menus, game-file install (cancel keeps the old install), Controls and Saves menus,
-  physics clock in process (`sim.rs`), content layer (`content.rs`, `MODS.md`), arm64 only.
-* **In flight**: milestone 3 stage 2, the first scene (`render.rs`: one pipeline, chequerboard ground, a cube the
-  physics moves, a depth buffer, draw distance from the quality level).
-* **Next, in order**: (a) make stage 2 green and confirm on the phone that the cube falls and rests; (b) stage 3, a
-  real stage from the install, textures downscaled to `Limits::max_texture`; (c) the x86_64 slice and the emulator job;
-  (d) the fixed debug key secrets (owner must add them; `keystore.yml` makes the key).
+  physics clock in process (`sim.rs`), content layer (`content.rs`, `MODS.md`), arm64 only; milestone 3 stage 2 (the
+  first scene) and stage 3 steps 1–2 on the A04e (`track-4_E`: 17 meshes, 6,514 triangles, counted).
+* **In flight**: milestone 3 stage 3 step 3, the stage's parsed triangles drawn untextured from a camera that frames
+  their box (`stage.rs`, `render.rs`, `app.rs`, the `stage_camera` setting). Built and tested on the host; the phone
+  check is the next action.
+* **Next, in order**: (a) confirm on the phone that the stage geometry is on screen and adjust `stage_camera` if
+  needed; (b) stage 3 step 4, the stage's textures downscaled to `Limits::max_texture`; (c) the x86_64 slice and the
+  emulator job; (d) the fixed debug key secrets (owner must add them; `keystore.yml` makes the key).
 * **Do not**: change physics behaviour, commit game files or logs, or claim anything works on the phone before the
   owner says so. Verify with `cargo test -p rbr-android` and CI, never by assumption.
 * **The toolchain is wiped between sessions**: reinstall with `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs

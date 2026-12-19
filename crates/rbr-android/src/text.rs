@@ -156,8 +156,7 @@ mod tests {
     #[test]
     fn the_pixels_stay_inside_the_screen_for_a_long_line() {
         let line = "physics 100 hz - 1234.5 s simulated - body 0.00 m - no stage yet";
-        let (left, bottom, scale_x, scale_y) =
-            crate::render::text_layout(778.0, 360.0, line.chars().count(), 1);
+        let (left, bottom, scale_x, scale_y) = crate::render::text_layout(778.0, 360.0, line.chars().count(), 1);
         let pixels = pixels(line, left, bottom, scale_x, scale_y);
         assert!(pixels.iter().all(|pixel| pixel.x >= -1.0 && pixel.x + pixel.size_x <= 1.0), "x stays on screen");
         assert!(pixels.iter().all(|pixel| pixel.y >= -1.0 && pixel.y + pixel.size_y <= 1.0), "y stays on screen");
@@ -210,12 +209,24 @@ mod tests {
         // is what the phone showed: the rows were drawn touching each other and the bar was swallowed.
         assert_eq!(
             rows("H"),
-            vec![[true, false, true], [true, false, true], [true, true, true], [true, false, true], [true, false, true]]
+            vec![
+                [true, false, true],
+                [true, false, true],
+                [true, true, true],
+                [true, false, true],
+                [true, false, true]
+            ]
         );
         // 'E' is a bar at the top, middle and bottom.
         assert_eq!(
             rows("E"),
-            vec![[true, true, true], [true, false, false], [true, true, false], [true, false, false], [true, true, true]]
+            vec![
+                [true, true, true],
+                [true, false, false],
+                [true, true, false],
+                [true, false, false],
+                [true, true, true]
+            ]
         );
         // 'T' is a top bar with one stem: a glyph with no horizontal stroke would draw as a single column.
         assert_eq!(rows("T")[0], [true, true, true]);

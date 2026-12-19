@@ -11,6 +11,7 @@ pub const TEMPLATE: &str = "\
 
 # quality = low       low, medium or high; without it the level comes from the GPU
 # game = /storage/emulated/0/Games/Richard Burns Rally    the folder holding Cars/ and Maps/
+# stage_camera = 1.0  the stage view's distance: 0.25 close, 4 far, 1 fills the view
 # crash_test = 1      raises SIGSEGV two seconds after the first frame, to check the crash log
 ";
 
@@ -30,6 +31,19 @@ pub fn flag(text: &str, key: &str) -> bool {
 /// Whether `key` is explicitly off: `0`, `false`, `no` or `off`. A key that is not there is not off.
 pub fn off(text: &str, key: &str) -> bool {
     value(text, key).is_some_and(|value| matches!(value.to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off"))
+}
+
+/// `stage_camera`: the diagnostic stage camera's distance multiplier, within [`crate::stage::FRAMING_RANGE`].
+///
+/// A missing, unreadable, non-finite or out-of-range value is the default, never a camera the phone cannot use. The
+/// file is read at every start, so editing it and reopening the app is enough to change the view.
+pub fn stage_camera(text: &str) -> f32 {
+    value(text, "stage_camera")
+        .and_then(|value| value.parse::<f32>().ok())
+        .filter(|value| value.is_finite())
+        .map_or(crate::stage::FRAMING, |value| {
+            value.clamp(*crate::stage::FRAMING_RANGE.start(), *crate::stage::FRAMING_RANGE.end())
+        })
 }
 
 /// `text` with `key` set to `value`: its line replaced, or the line added at the end.
@@ -107,5 +121,18 @@ mod tests {
         assert!(!flag("crash_test = 0", "crash_test"));
         assert!(!flag("crash_test = maybe", "crash_test"));
         assert!(!flag("quality = low", "crash_test"));
+    }
+
+    #[test]
+    fn the_stage_camera_has_a_safe_default_and_bounds() {
+        assert_eq!(stage_camera(""), crate::stage::FRAMING, "no key is the default");
+        assert_eq!(stage_camera("# stage_camera = 3.0"), crate::stage::FRAMING, "a comment is not a setting");
+        assert_eq!(stage_camera("stage_camera = 2"), 2.0);
+        assert_eq!(stage_camera("STAGE_CAMERA = 0.5"), 0.5);
+        assert_eq!(stage_camera("stage_camera = nope"), crate::stage::FRAMING);
+        assert_eq!(stage_camera("stage_camera = 0.01"), *crate::stage::FRAMING_RANGE.start());
+        assert_eq!(stage_camera("stage_camera = 99"), *crate::stage::FRAMING_RANGE.end());
+        assert_eq!(stage_camera("stage_camera = NaN"), crate::stage::FRAMING);
+        assert_eq!(stage_camera("stage_camera = inf"), crate::stage::FRAMING);
     }
 }

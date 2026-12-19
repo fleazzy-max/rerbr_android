@@ -17,7 +17,7 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::platform::android::EventLoopBuilderExtAndroid;
 use winit::window::{Window, WindowId};
 
-use crate::{content, crash, game, logging, paths, perf, quality, render, settings, sim, touch, ui};
+use crate::{content, crash, game, logging, paths, perf, quality, render, settings, sim, stage, touch, ui};
 
 /// How often the status line is rewritten: often enough to be live, rarely enough not to cost a JNI call a frame.
 const STATUS_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
@@ -97,7 +97,14 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
     let settings_text = shell.settings_text();
     shell.layout = settings_text.as_deref().map_or_else(touch::Layout::default, touch::Layout::from_settings);
     shell.hud_on = settings_text.as_deref().is_none_or(|text| !settings::off(text, "hud"));
+    shell.stage_camera = settings_text.as_deref().map_or(stage::FRAMING, settings::stage_camera);
     shell.stage_line = "stage: none".to_owned();
+    logging::info(&format!(
+        "stage camera: framing x{:.2} (stage_camera in settings.txt, {} to {})",
+        shell.stage_camera,
+        *stage::FRAMING_RANGE.start(),
+        *stage::FRAMING_RANGE.end()
+    ));
     logging::info(&format!("overlay: {}", if shell.hud_on { "on" } else { "off (hud = off)" }));
     if let Err(e) = event_loop.run_app(&mut shell) {
         logging::error(&format!("event loop: {e}"));
@@ -165,11 +172,7 @@ fn fit(size: winit::dpi::PhysicalSize<u32>, quality: quality::Quality, max_dimen
 /// The shared path is passed in whole. Taking it from the log folder's parent is what moved the settings into `rbr/`
 /// when the logs moved there, and the game then looked in `rbr/rbr`.
 fn settings_paths(data: &std::path::Path, shared_settings: Option<&std::path::Path>) -> Vec<PathBuf> {
-    shared_settings
-        .map(std::path::Path::to_path_buf)
-        .into_iter()
-        .chain([data.join("settings.txt")])
-        .collect()
+    shared_settings.map(std::path::Path::to_path_buf).into_iter().chain([data.join("settings.txt")]).collect()
 }
 
 /// The window and the surface that draws to it, or neither before the app is resumed.
@@ -210,6 +213,10 @@ struct Shell {
     status_line: String,
     /// What the stage turned out to be: its name and its size, or why it could not be read.
     stage_line: String,
+    /// The stage's triangles and start, once one has been read: the scene uploads them when it is built.
+    stage_loaded: Option<stage::Loaded>,
+    /// The stage camera's distance multiplier (`stage_camera` in `settings.txt`), read at every start.
+    stage_camera: f32,
     /// The log a failure points at.
     log: Option<PathBuf>,
     /// A startup failure is said once, not on every resume that retries.
@@ -447,7 +454,8 @@ impl Shell {
         let chosen = self.settings_text().and_then(|text| settings::value(&text, "game").map(PathBuf::from));
         // Where the installer puts it, whether or not settings.txt says so: an install made before a settings file
         // existed, or after one was lost, is found again without being moved or reinstalled.
-        let installed = self.app.as_ref().and_then(|app| app.external_data_path()).and_then(|path| paths::game_dir(&path));
+        let installed =
+            self.app.as_ref().and_then(|app| app.external_data_path()).and_then(|path| paths::game_dir(&path));
         chosen
             .filter(|dir| dir.is_dir())
             .or_else(|| installed.filter(|dir| dir.is_dir()))
@@ -526,23 +534,63 @@ impl Shell {
                         logging::info(&line);
                     }
                     // The first stage is not always one whose files are there, so the list is tried in order and every
-                    // attempt is logged. Which one won is used in the next build; this one only reports.
+                    // attempt is logged. The one that reads is kept for the scene to draw.
                     let ids = self.lists.as_ref().map(|lists| lists.stage_ids.clone()).unwrap_or_default();
                     let (winner, reports) = crate::stage::try_stages(folder, &ids, 8);
                     for report in &reports {
                         logging::info(&format!("stage try: {report}"));
                     }
                     match &winner {
-                        Some((id, summary)) => logging::info(&format!(
-                            "stage readable: {id} - {} bytes, {} meshes, {} vertices, {} triangles",
-                            summary.bytes, summary.meshes, summary.vertices, summary.triangles
-                        )),
+                        Some((id, loaded)) => {
+                            let summary = &loaded.summary;
+                            logging::info(&format!(
+                                "stage readable: {id} - {} bytes, {} meshes, {} vertices, {} triangles",
+                                summary.bytes, summary.meshes, summary.vertices, summary.triangles
+                            ));
+                            let geometry = &loaded.geometry;
+                            logging::info(&format!(
+                                "stage geometry: {} positions, {} triangles, {} dropped{}, non-finite {}",
+                                geometry.positions.len(),
+                                geometry.triangles(),
+                                geometry.dropped,
+                                if geometry.truncated { " (cut short)" } else { "" },
+                                geometry.non_finite
+                            ));
+                            match geometry.bounds {
+                                Some(bounds) => {
+                                    let (min, max, centre, size) =
+                                        (bounds.min, bounds.max, bounds.centre(), bounds.size());
+                                    logging::info(&format!(
+                                        "stage aabb: min ({:.1}, {:.1}, {:.1}) max ({:.1}, {:.1}, {:.1}) centre \
+                                         ({:.1}, {:.1}, {:.1}) size ({:.1}, {:.1}, {:.1}) radius {:.1}",
+                                        min[0],
+                                        min[1],
+                                        min[2],
+                                        max[0],
+                                        max[1],
+                                        max[2],
+                                        centre[0],
+                                        centre[1],
+                                        centre[2],
+                                        size[0],
+                                        size[1],
+                                        size[2],
+                                        bounds.radius()
+                                    ));
+                                }
+                                None => logging::error("stage aabb: no finite vertex to frame"),
+                            }
+                            if let Some(start) = loaded.start {
+                                logging::info(&format!("stage start: {:.1} {:.1} {:.1}", start[0], start[1], start[2]));
+                            }
+                        }
                         None => logging::error("stage: none of the first stages in the list could be read"),
                     }
                     // The line names the stage that read, and its counts. When none did, it names the first stage's
                     // reason — a file and a function (`track-4.lbs: not found`, `lbs::parse: …`), not a shrug.
                     self.stage_line = match &winner {
-                        Some((id, summary)) => {
+                        Some((id, loaded)) => {
+                            let summary = &loaded.summary;
                             // The real file the geometry came from (`track-4_E`), not the map the list names.
                             logging::info(&format!("stage: {id} read from {}.lbs", summary.file));
                             format!("stage: {} - {}", crate::text::plain(&summary.file), summary.counts())
@@ -554,6 +602,7 @@ impl Shell {
                         }
                     };
                     logging::info(&format!("stage line: {}", self.stage_line));
+                    self.stage_loaded = winner.map(|(_, loaded)| loaded);
                 }
             }
             Err(e) => logging::error(&format!("game lists: {e}")),
@@ -630,14 +679,39 @@ impl Shell {
             ));
             // wgpu panics on a validation error, and a panic here would kill the process with a blank screen. The
             // scene is built inside a catch, and a failure is said on screen instead.
+            let stage =
+                self.stage_loaded.as_ref().and_then(|loaded| loaded.view(self.stage_camera).map(|view| (loaded, view)));
             let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                render::Scene::new(
+                let mut scene = render::Scene::new(
                     &gpu.device,
                     gpu.config.format,
                     gpu.config.width,
                     gpu.config.height,
                     render::draw_distance(gpu.quality),
-                )
+                );
+                if let Some((loaded, view)) = stage {
+                    match scene.set_stage(&gpu.device, &loaded.geometry, view) {
+                        Ok(0) => logging::error(
+                            "stage: no drawable triangles or no finite box to frame; the ground and cube stay as the \
+                             fallback",
+                        ),
+                        Ok(triangles) => logging::info(&format!(
+                            "stage: {triangles} triangles from {} positions, eye ({:.1}, {:.1}, {:.1}) -> centre \
+                             ({:.1}, {:.1}, {:.1}), near {:.1} m, far {:.1} m",
+                            loaded.geometry.positions.len(),
+                            view.eye[0],
+                            view.eye[1],
+                            view.eye[2],
+                            view.target[0],
+                            view.target[1],
+                            view.target[2],
+                            view.near,
+                            view.far
+                        )),
+                        Err(e) => logging::error(&format!("stage: {e}; the ground and cube stay as the fallback")),
+                    }
+                }
+                scene
             }));
             match built {
                 Ok(scene) => gpu.scene = Some(scene),
@@ -645,7 +719,8 @@ impl Shell {
                     gpu.scene_failed = true;
                     logging::error("scene: the renderer could not be set up; the panic is above in this log");
                     if let Some(app) = self.app.clone() {
-                        let text = ui::message("The renderer", "could not be set up on this phone", self.log.as_deref());
+                        let text =
+                            ui::message("The renderer", "could not be set up on this phone", self.log.as_deref());
                         if !ui::show(&app, &text) {
                             logging::error("scene: the message could not be shown");
                         }
