@@ -41,14 +41,19 @@ adb exec-out screencap -p > screen.png || true
 echo "== our lines"
 grep -E "ReRBR|physics:|scene:|stage" logcat.txt | tail -30 || true
 
-if grep -qE "PANIC at|FATAL EXCEPTION" logcat.txt; then
+# A Rust panic prints `thread '…' panicked at …`; the runtime prints `FATAL EXCEPTION` and its `AndroidRuntime`
+# frame. Matching only the app's own crash hook missed both, and the job then said "nothing ran" instead of what
+# happened — which is the one thing this job exists to say.
+if grep -qE "panicked at|FATAL EXCEPTION|AndroidRuntime: (FATAL|java\.lang|Process: )" logcat.txt; then
     echo "::error title=Crash::the app crashed; the lines are below"
-    grep -E -B 2 -A 12 "PANIC at|FATAL EXCEPTION" logcat.txt | head -60
+    grep -E -B 2 -A 14 "panicked at|FATAL EXCEPTION|AndroidRuntime" logcat.txt | head -80
     exit 1
 fi
 
 if ! grep -qE "scene:|physics:" logcat.txt; then
     echo "::error title=Nothing ran::the game logged neither a scene line nor a physics line"
+    echo "== the app's own lines"
+    grep -E "ReRBR|dev\.rerbr\.android" logcat.txt | tail -40 || echo "(none)"
     exit 1
 fi
 
