@@ -86,15 +86,27 @@ pub(crate) fn resolve(folder: &Path, relative: &str) -> Option<PathBuf> {
 pub struct Lists {
     pub cars: usize,
     pub stages: usize,
-    /// The first car's model file and the first stage's name: the player should see their own content named.
+    /// The first car's model file and the first stage's file name: what a reader needs to open them.
     pub first_car: Option<String>,
     pub first_stage: Option<String>,
+    /// The first stage's `StageName`, when `Tracks.ini` has one: the name a player should read.
+    pub first_stage_name: Option<String>,
 }
 
 impl Lists {
     /// One line for the log and the overlay: `118 cars, 42 stages`.
     pub fn line(&self) -> String {
         format!("{} cars, {} stages", self.cars, self.stages)
+    }
+
+    /// The first stage as a player should read it: its own `StageName` when `Tracks.ini` has one, else the track name
+    /// its files are under (`track-4` for `Maps\track-4`).
+    ///
+    /// The two are different things and the difference is the point: `Maps\track-4` is a path the readers use, and
+    /// `track-4` is what is left of it once the install's spelling is taken off.
+    pub fn stage_display(&self) -> Option<String> {
+        let stage = self.first_stage.as_deref()?;
+        Some(self.first_stage_name.clone().unwrap_or_else(|| rbr_formats::stage_files::name(stage).to_owned()))
     }
 }
 
@@ -105,12 +117,14 @@ impl Lists {
 /// file's name, because "0 cars" and "no car list" are different problems.
 pub fn lists(folder: &Path) -> Result<Lists, String> {
     let cars = read_list(folder, "Cars/Cars.ini", "Car")?;
-    let stages = read_list(folder, "Maps/Tracks.ini", "Map")?;
+    let stages = read_entries(folder, "Maps/Tracks.ini", "Map")?;
     Ok(Lists {
         cars: cars.len(),
         stages: stages.len(),
         first_car: cars.first().cloned(),
-        first_stage: stages.first().cloned(),
+        // The file name, not the display name: `SS1` is what a player reads and `Maps\track-54` is what opens.
+        first_stage: stages.first().map(|(id, _)| id.clone()),
+        first_stage_name: stages.first().and_then(|(_, display)| display.clone()),
     })
 }
 
@@ -137,6 +151,36 @@ fn read_list(folder: &Path, relative: &str, prefix: &str) -> Result<Vec<String>,
         names.push(name.to_owned());
     }
     Ok(names)
+}
+
+/// The numbered sections of `relative` as `(the name a reader opens, the name a player reads)`.
+///
+/// The first is `FileName`, else `TrackName`, else the section name — a value that names a file. The second is
+/// `StageName` alone, which names a stage and nothing else. Reading a stage by its `StageName` was a fault: `SS1.sgc`
+/// does not exist, `track-54.sgc` does.
+fn read_entries(folder: &Path, relative: &str, prefix: &str) -> Result<Vec<(String, Option<String>)>, String> {
+    let path = resolve(folder, relative).ok_or_else(|| format!("{relative} is not there"))?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("{relative}: {e}"))?;
+    let text = String::from_utf8_lossy(&bytes);
+    let sections = rbr_formats::ini::parse(&text).map_err(|e| format!("{relative}: {e:?}"))?;
+    let mut entries = Vec::new();
+    for section in &sections {
+        let numbered = section
+            .name
+            .strip_prefix(prefix)
+            .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()));
+        if !numbered {
+            continue;
+        }
+        let display = section.get("StageName").map(str::to_owned);
+        let id = section
+            .get("FileName")
+            .or_else(|| section.get("TrackName"))
+            .map(str::to_owned)
+            .unwrap_or_else(|| section.name.clone());
+        entries.push((id, display));
+    }
+    Ok(entries)
 }
 
 /// The one answer the start screen reads: `ok` or `missing`, the detail, and the folder — one per line.
@@ -239,8 +283,24 @@ mod tests {
         assert_eq!(lists.cars, 2);
         assert_eq!(lists.stages, 2);
         assert_eq!(lists.first_car.as_deref(), Some("impreza.sgc"));
-        assert_eq!(lists.first_stage.as_deref(), Some("SS1"));
+        // The file name for the readers, the stage name for the player.
+        assert_eq!(lists.first_stage.as_deref(), Some("Maps\\track-54"));
+        assert_eq!(lists.first_stage_name.as_deref(), Some("SS1"));
+        assert_eq!(lists.stage_display().as_deref(), Some("SS1"));
         assert_eq!(lists.line(), "2 cars, 2 stages");
+    }
+
+    #[test]
+    fn a_stage_without_a_stage_name_is_named_by_its_track() {
+        // The A04e's own install: `Tracks.ini` gave `Maps\track-4` and no `StageName`, so the player saw the path.
+        let folder = folder("stage-display");
+        write(&folder, "Cars/Cars.ini");
+        std::fs::create_dir_all(folder.join("Maps")).expect("a maps folder");
+        std::fs::write(folder.join("Maps/Tracks.ini"), "[Map40]\nTrackName = Maps\\track-4\n").expect("a stage list");
+        let lists = lists(&folder).expect("the stage list reads");
+        assert_eq!(lists.first_stage.as_deref(), Some("Maps\\track-4"));
+        assert_eq!(lists.first_stage_name, None);
+        assert_eq!(lists.stage_display().as_deref(), Some("track-4"));
     }
 
     #[test]
@@ -254,7 +314,7 @@ mod tests {
     #[test]
     fn the_start_screens_answer_says_ok_or_missing() {
         let ready = Report { missing: Vec::new(), ngp: true };
-        let lists = Lists { cars: 118, stages: 42, first_car: None, first_stage: None };
+        let lists = Lists { cars: 118, stages: 42, first_car: None, first_stage: None, first_stage_name: None };
         assert_eq!(summary(&ready, Some(&lists)), "ok\nall there, NGP physics: there; 118 cars, 42 stages\n");
 
         let empty = Report { missing: vec!["misc.rbz".to_owned()], ngp: false };

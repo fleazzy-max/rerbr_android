@@ -512,8 +512,15 @@ impl Shell {
                 // Step one of loading a stage: name it. The geometry is read in the next build, so a wrong name is
                 // seen on the phone before any of it is drawn.
                 if let Some(stage) = self.lists.as_ref().and_then(|lists| lists.first_stage.clone()) {
-                    self.stage_line = format!("stage: {stage}");
-                    logging::info(&format!("stage line: {}", self.stage_line));
+                    // The name a player reads, as plain text: the install's spelling (`Maps\track-4`) is for the
+                    // readers, and its backslash drew as a missing glyph on the phone.
+                    let shown = self
+                        .lists
+                        .as_ref()
+                        .and_then(|lists| lists.stage_display())
+                        .unwrap_or_else(|| rbr_formats::stage_files::name(&stage).to_owned());
+                    self.stage_line = format!("stage: {}", crate::text::plain(&shown));
+                    logging::info(&format!("stage line: {} (files: {stage})", self.stage_line));
                 }
             }
             Err(e) => logging::error(&format!("game lists: {e}")),

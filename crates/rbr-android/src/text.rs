@@ -58,6 +58,8 @@ fn glyph(character: char) -> Option<Glyph> {
         '+' => [0, 0b010, 0b111, 0b010, 0],
         '=' => [0, 0b111, 0, 0b111, 0],
         '/' => [0b001, 0b001, 0b010, 0b100, 0b100],
+        '\\' => [0b100, 0b010, 0b010, 0b001, 0b001],
+        '"' => [0b101, 0b101, 0, 0, 0],
         '%' => [0b101, 0b001, 0b010, 0b100, 0b101],
         '(' => [0b001, 0b010, 0b010, 0b010, 0b001],
         ')' => [0b100, 0b010, 0b010, 0b010, 0b100],
@@ -85,6 +87,21 @@ pub struct Pixel {
 ///
 /// A character is four pixels wide including its gap and six tall, so a line of 40 characters at a scale of 0.02 is
 /// 3.2 across and 0.12 up: it fits any phone's screen, which is what the status line needs.
+/// A name as plain text the font can draw. A stage's file name carries the install's own spelling — `Maps\track-4`
+/// — and a name from a folder may carry a quote; both would draw as the missing-glyph box, which reads as damage.
+/// A backslash becomes a slash because it is a separator being shown, not an escape, and anything the font lacks
+/// becomes `?` rather than a box.
+pub fn plain(text: &str) -> String {
+    text.chars()
+        .map(|character| match character {
+            '\\' => '/',
+            '"' | '\'' => ' ',
+            character if character.is_ascii_graphic() || character == ' ' => character,
+            _ => '?',
+        })
+        .collect()
+}
+
 pub fn pixels(text: &str, left: f32, bottom: f32, scale_x: f32, scale_y: f32) -> Vec<Pixel> {
     let mut pixels = Vec::new();
     let lines: Vec<&str> = text.split('\n').collect();
@@ -166,6 +183,25 @@ mod tests {
             }
         }
         grid
+    }
+
+    #[test]
+    fn a_stage_name_is_shown_as_plain_text() {
+        // The phone showed `Maps\track-4` with a box where the backslash should be, and the box read as a fault.
+        assert_eq!(plain("Maps\\track-4"), "Maps/track-4");
+        assert_eq!(plain("\"A\" \'B\'"), " A   B ");
+        assert_eq!(plain("Autiovaara II"), "Autiovaara II");
+        // Anything else the font cannot draw becomes a question mark rather than a box.
+        assert_eq!(plain("Säo"), "S?o");
+    }
+
+    #[test]
+    fn every_character_of_a_plain_name_has_a_glyph() {
+        for name in ["Maps\\track-4", "\"quoted\"", "track-101_O", "1-Autiovaara II", "a-z 0-9 .:/()"] {
+            for character in plain(name).chars() {
+                assert!(glyph(character).is_some(), "{character:?} has no glyph in {name:?}");
+            }
+        }
     }
 
     #[test]

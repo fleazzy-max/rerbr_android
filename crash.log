@@ -44,3 +44,467 @@ I physics: 1240 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
 I physics: 1293 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
 I physics: 1344 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
 I suspended
+I rbr-android 0.1.0-alpha.10 starting
+I log: /storage/emulated/0/Android/media/dev.rerbr.android/rbr/logs/crash.log (copy: /data/user/0/dev.rerbr.android/files/logs/crash.log)
+I overlay: on
+I backend: Vulkan
+I adapter: AdapterInfo { name: "PowerVR Rogue GE8320", vendor: 4112, device: 571490328, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "PowerVR Rogue Vulkan Driver", driver_info: "1.13@5776728", backend: Vulkan, subgroup_min_size: 4, subgroup_max_size: 128, transient_saves_memory: Some(false), limit_bucket: None }
+I adapter limits: texture 4096x4096, array layers 2048, buffer 1073741824 bytes, storage buffer 134217728 bytes
+I quality: low (render scale 0.50, 1 frames in flight, chosen from the adapter's name)
+I surface 778x360 Rgba8UnormSrgb of a 1555x720 screen, at most 4096 on a side
+I touch layout: steering 0.45, deadzone 0.08, sensitivity 1.00, brake [0.55, 0.0, 0.45, 0.5], throttle [0.55, 0.5, 0.45, 0.5], handbrake [0.44, 0.0, 0.12, 0.2]
+I window and surface ready
+I content: base only · limits: texture 4096 px, 512 MB · base /storage/emulated/0/Android/media/dev.rerbr.android/rbr · car list /storage/emulated/0/Android/media/dev.rerbr.android/rbr/Cars/Cars.ini · texture limit 4096 px
+I game files: /storage/emulated/0/Android/media/dev.rerbr.android/rbr — all there, NGP physics: there
+I game lists: 8 cars, 68 stages (first car: "Cars\xsara\xsara.sgc", first stage: "Maps\track-4")
+I physics: 0 steps, cube at (0.00, 2.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I scene: 778x360, draw distance 40 m, textures up to 4096 px
+I first frame presented
+I surface 778x360 of a 1555x720 screen
+I physics: 50 steps, cube at (0.00, 0.75, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 100 steps, cube at (0.00, 0.36, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 150 steps, cube at (0.00, 0.01, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 201 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 251 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 302 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 352 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 405 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 456 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 506 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 32.7 over 5.0 s, 164 frames, worst 9.1
+I touch: steering 0.00, throttle 1.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I physics: 560 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering 0.00, throttle 1.00, brake 0.00, handbrake false
+I physics: 612 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 665 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I physics: 716 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering -0.66, throttle 0.00, brake 0.00, handbrake false
+I physics: 769 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering -0.67, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.67, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.68, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.68, throttle 0.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.69, throttle 0.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I physics: 821 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering -0.60, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.59, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.58, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.58, throttle 0.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.40, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.39, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.38, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.38, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.37, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.37, throttle 0.00, brake 0.00, handbrake false
+I physics: 872 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering -0.37, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.36, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.36, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.36, throttle 1.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 1.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.35, throttle 0.00, brake 0.00, handbrake false
+I physics: 922 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering -0.35, throttle 1.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 1.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.44, throttle 0.00, brake 0.00, handbrake false
+I physics: 973 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering -0.44, throttle 1.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 1.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.43, throttle 0.00, brake 0.00, handbrake false
+I fps 26.9 over 5.0 s, 135 frames, worst 14.3
+I touch: steering -0.43, throttle 0.00, brake 1.00, handbrake false
+I physics: 1026 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering 0.00, throttle 0.00, brake 1.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.61, throttle 0.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I physics: 1076 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering 0.00, throttle 0.00, brake 1.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.60, throttle 0.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 1.00, handbrake false
+I physics: 1126 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering -0.59, throttle 0.00, brake 1.00, handbrake false
+I touch: steering -0.59, throttle 0.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 1.00, brake 0.00, handbrake false
+I physics: 1177 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I physics: 1231 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering -0.79, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.75, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.71, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.67, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.62, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.56, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.51, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.46, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.42, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.39, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.37, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.36, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.34, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.31, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.28, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.23, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.19, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.14, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.10, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.07, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.02, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.01, throttle 0.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I physics: 1283 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering -0.63, throttle 0.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I physics: 1337 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering 0.00, throttle 0.00, brake 1.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.67, throttle 0.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 1.00, handbrake false
+I physics: 1390 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering -0.61, throttle 0.00, brake 1.00, handbrake false
+I touch: steering -0.61, throttle 0.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 1.00, handbrake false
+I physics: 1441 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering -0.61, throttle 0.00, brake 1.00, handbrake false
+I touch: steering -0.61, throttle 0.00, brake 0.00, handbrake false
+I physics: 1493 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.60, throttle 0.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 1.00, handbrake false
+I fps 27.4 over 5.0 s, 137 frames, worst 13.1
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.60, throttle 0.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I physics: 1546 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering 0.00, throttle 0.00, brake 1.00, handbrake false
+I touch: steering -0.60, throttle 0.00, brake 1.00, handbrake false
+I touch: steering -0.60, throttle 0.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.60, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.60, throttle 0.00, brake 1.00, handbrake false
+I touch: steering -0.60, throttle 0.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.59, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.59, throttle 0.00, brake 1.00, handbrake false
+I physics: 1596 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering 0.00, throttle 0.00, brake 1.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.59, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.59, throttle 0.00, brake 1.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 1.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.58, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.58, throttle 0.00, brake 1.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 1.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I physics: 1647 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering -0.56, throttle 0.00, brake 0.00, handbrake false
+I touch: steering -0.56, throttle 0.00, brake 1.00, handbrake false
+I touch: steering -0.56, throttle 0.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 1.00, brake 0.00, handbrake false
+I touch: steering -0.13, throttle 1.00, brake 0.00, handbrake false
+I touch: steering -0.13, throttle 0.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I physics: 1699 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering 0.00, throttle 1.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I physics: 1752 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1804 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1854 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1907 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I suspended
+I rbr-android 0.1.0-alpha.10 starting
+I log: /storage/emulated/0/Android/media/dev.rerbr.android/rbr/logs/crash.log (copy: /data/user/0/dev.rerbr.android/files/logs/crash.log)
+I overlay: on
+I backend: Vulkan
+I adapter: AdapterInfo { name: "PowerVR Rogue GE8320", vendor: 4112, device: 571490328, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "PowerVR Rogue Vulkan Driver", driver_info: "1.13@5776728", backend: Vulkan, subgroup_min_size: 4, subgroup_max_size: 128, transient_saves_memory: Some(false), limit_bucket: None }
+I adapter limits: texture 4096x4096, array layers 2048, buffer 1073741824 bytes, storage buffer 134217728 bytes
+I quality: low (render scale 0.50, 1 frames in flight, chosen from the adapter's name)
+I surface 778x360 Rgba8UnormSrgb of a 1555x720 screen, at most 4096 on a side
+I touch layout: steering 0.45, deadzone 0.08, sensitivity 1.00, brake [0.55, 0.0, 0.45, 0.5], throttle [0.55, 0.5, 0.45, 0.5], handbrake [0.44, 0.0, 0.12, 0.2]
+I window and surface ready
+I content: base only · limits: texture 4096 px, 512 MB · base /storage/emulated/0/Android/media/dev.rerbr.android/rbr · car list /storage/emulated/0/Android/media/dev.rerbr.android/rbr/Cars/Cars.ini · texture limit 4096 px
+I game files: /storage/emulated/0/Android/media/dev.rerbr.android/rbr — all there, NGP physics: there
+I game lists: 8 cars, 68 stages (first car: "Cars\xsara\xsara.sgc", first stage: "Maps\track-4")
+I stage line: stage: "Maps\track-4"
+I physics: 0 steps, cube at (0.00, 2.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I scene: 778x360, draw distance 40 m, textures up to 4096 px
+I first frame presented
+I surface 778x360 of a 1555x720 screen
+I physics: 50 steps, cube at (0.00, 0.75, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 101 steps, cube at (0.00, 0.36, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 154 steps, cube at (0.00, 0.01, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 207 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 259 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 310 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 362 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 413 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 464 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 515 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 29.8 over 5.0 s, 149 frames, worst 6.7
+I physics: 568 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 618 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 669 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 721 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 771 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 824 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 875 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 928 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 982 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 31.3 over 5.0 s, 157 frames, worst 17.6
+I physics: 1032 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1082 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1132 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1183 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1233 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1286 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1336 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1395 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering 0.00, throttle 1.00, brake 0.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I physics: 1446 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 27.3 over 5.0 s, 137 frames, worst 2.0
+I physics: 1496 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1548 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1599 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1651 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1705 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I suspended
+I physics: 1766 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I backend: Vulkan
+I adapter: AdapterInfo { name: "PowerVR Rogue GE8320", vendor: 4112, device: 571490328, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "PowerVR Rogue Vulkan Driver", driver_info: "1.13@5776728", backend: Vulkan, subgroup_min_size: 4, subgroup_max_size: 128, transient_saves_memory: Some(false), limit_bucket: None }
+I adapter limits: texture 4096x4096, array layers 2048, buffer 1073741824 bytes, storage buffer 134217728 bytes
+I quality: low (render scale 0.50, 1 frames in flight, chosen from the adapter's name)
+I surface 778x360 Rgba8UnormSrgb of a 1555x720 screen, at most 4096 on a side
+I touch layout: steering 0.45, deadzone 0.08, sensitivity 1.00, brake [0.55, 0.0, 0.45, 0.5], throttle [0.55, 0.5, 0.45, 0.5], handbrake [0.44, 0.0, 0.12, 0.2]
+I window and surface ready
+I content: base only · limits: texture 4096 px, 512 MB · base /storage/emulated/0/Android/media/dev.rerbr.android/rbr · car list /storage/emulated/0/Android/media/dev.rerbr.android/rbr/Cars/Cars.ini · texture limit 4096 px
+I game files: /storage/emulated/0/Android/media/dev.rerbr.android/rbr — all there, NGP physics: there
+I physics: 1791 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I scene: 778x360, draw distance 40 m, textures up to 4096 px
+I first frame presented
+I surface 778x360 of a 1555x720 screen
+I physics: 1843 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering 0.00, throttle 0.00, brake 1.00, handbrake false
+I physics: 1893 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I physics: 1944 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 1995 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 2045 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 2096 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 2149 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 2201 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering 0.00, throttle 0.00, brake 1.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I physics: 2252 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 2303 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 31.7 over 5.0 s, 159 frames, worst 8.7
+I physics: 2356 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 2407 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 2460 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 2510 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 2561 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 2614 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 2664 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 2716 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 2766 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 29.8 over 5.0 s, 149 frames, worst 16.9
+I physics: 2818 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 2868 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 2920 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 2970 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 3022 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 3074 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 3125 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 3175 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 3227 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 3277 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 29.4 over 5.0 s, 147 frames, worst 17.1
+I physics: 3330 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 3381 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 3434 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 3484 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 3535 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 3588 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering 0.00, throttle 0.00, brake 1.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I physics: 3640 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 3692 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 3743 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 3794 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 30.8 over 5.0 s, 154 frames, worst 17.9
+I physics: 3846 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 3896 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 3946 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 3997 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 4051 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 4104 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 4155 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 4206 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 4256 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 29.5 over 5.0 s, 148 frames, worst 17.6
+I physics: 4310 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 4361 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 4412 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 4463 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 4514 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 4564 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 4617 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 4670 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 4723 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 4773 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering 0.00, throttle 0.00, brake 1.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I fps 29.8 over 5.0 s, 149 frames, worst 16.9
+I physics: 4826 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 4876 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 4927 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 4977 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 5028 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 5081 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering 0.00, throttle 0.00, brake 1.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I physics: 5134 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 5185 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 5235 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 5287 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 29.9 over 5.0 s, 150 frames, worst 16.1
+I physics: 5338 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 5391 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering 0.00, throttle 0.00, brake 1.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I physics: 5441 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 5493 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 5543 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 5595 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 5646 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 5697 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering 0.00, throttle 0.00, brake 1.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I physics: 5750 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 5802 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 31.5 over 5.0 s, 158 frames, worst 17.1
+I physics: 5853 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 5906 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 5957 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 6008 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 6059 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 6109 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering 0.00, throttle 0.00, brake 1.00, handbrake false
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I physics: 6160 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 6212 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 6263 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 30.8 over 5.0 s, 155 frames, worst 15.0
+I physics: 6315 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 6365 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 6418 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 6469 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 6520 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 6571 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 6624 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 6677 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 6730 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 6781 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 29.4 over 5.0 s, 147 frames, worst 12.8
+I physics: 6831 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 6882 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 6935 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 6987 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 7037 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 7089 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 7139 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 7190 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 7240 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 7292 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 29.6 over 5.0 s, 148 frames, worst 16.8
+I physics: 7345 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 7398 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 7451 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 7503 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 7553 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 7605 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 7655 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 7705 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 7755 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 7808 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 29.5 over 5.0 s, 148 frames, worst 18.1
+I physics: 7858 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 7911 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 7961 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake true
+I touch: steering 0.00, throttle 0.00, brake 0.00, handbrake false
+I physics: 8014 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 8065 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 8115 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 8166 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 8216 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 8269 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 31.1 over 5.0 s, 156 frames, worst 17.7
+I physics: 8319 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 8369 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 8421 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 8472 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 8522 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 8575 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 8627 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 8677 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 8729 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 8780 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 29.5 over 5.0 s, 148 frames, worst 17.1
+I physics: 8832 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 8885 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 8937 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 8987 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 9039 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 9089 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 9141 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 9191 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 9243 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 9293 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 29.3 over 5.0 s, 147 frames, worst 16.2
+I physics: 9345 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 9396 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 9449 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 9499 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 9551 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 9601 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 9652 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 9705 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 9757 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 9807 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 29.7 over 5.0 s, 149 frames, worst 17.8
+I physics: 9859 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 9909 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 9961 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 10011 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 10062 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 10115 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 10167 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 10217 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 10269 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 10322 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 29.5 over 5.0 s, 148 frames, worst 16.3
+I physics: 10374 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 10426 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 10481 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 10535 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 10586 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 10637 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 10690 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I suspended

@@ -25,11 +25,12 @@ pub fn draw_distance(level: quality::Quality) -> f32 {
 /// is 24 pixels tall whatever the surface is, which is readable on a 720-wide phone and does not grow with the screen.
 pub fn text_layout(width: f32, height: f32, characters: usize, lines: usize) -> (f32, f32, f32, f32) {
     let (width, height) = (width.max(1.0), height.max(1.0));
-    let margin = 12.0;
+    let margin = 16.0;
     // A glyph is four pixels wide with its gap and six tall with the line gap, so `characters` is `4 * characters`
     // pixels across and `lines` is `6 * lines` pixels down, at a pixel size of one. The pixel size is the smaller of
-    // "8 pixels, which is small and still has a gap between strokes" and "the line fits the width".
-    let by_height = ((height - 2.0 * margin) / (6.0 * lines.max(1) as f32)).min(8.0);
+    // "4 pixels — small, and the phone showed 8 was twice too big" and "the line fits the width". Because the width
+    // bound is what caps a long line, no line can reach the right edge: it is always at least a margin short.
+    let by_height = ((height - 2.0 * margin) / (6.0 * lines.max(1) as f32)).min(4.0);
     let by_width = if characters == 0 { by_height } else { (width - 2.0 * margin) / (4.0 * characters as f32) };
     let pixel = by_height.min(by_width).max(1.0);
     // A pixel must be square on the screen: NDC spans the same two units both ways, so the two scales differ by the
@@ -604,6 +605,21 @@ mod tests {
     }
 
     #[test]
+    fn no_line_reaches_the_right_edge_however_long_it_is() {
+        // The longest line the status can carry, on the A04e's surface and on a bigger one: each stays a margin short.
+        let line = "stage: 1-autiovaara ii - 123456 meshes, 12345678 triangles";
+        let characters = line.chars().count();
+        for (width, height) in [(778.0, 360.0), (1555.0, 720.0), (480.0, 240.0)] {
+            let (left, _, scale_x, _) = text_layout(width, height, characters, 3);
+            let right = left + 4.0 * characters as f32 * scale_x;
+            assert!(right < 1.0, "{characters} characters on {width}x{height} end at {right}");
+            // A margin of sixteen surface pixels at least, so the edge is never touched.
+            let margin_pixels = (1.0 - right) * width / 2.0;
+            assert!(margin_pixels >= 15.0, "only {margin_pixels} pixels of margin on {width}x{height}");
+        }
+    }
+
+    #[test]
     fn the_text_pixels_come_out_square_on_the_screen() {
         // On a 16:9 screen a square glyph pixel must be 1.78 times as wide in NDC as it is tall, because NDC is not
         // square: this is the check that the line does not look squashed.
@@ -616,7 +632,7 @@ mod tests {
         // The whole line fits across, and the text is small: eight surface pixels a stroke at most.
         let right = left + 4.0 * characters as f32 * scale_x;
         assert!(right < 1.0, "the line ends inside the surface: {right}");
-        assert!(scale_y * 360.0 / 2.0 <= 8.0 + 1e-3, "a glyph pixel is no bigger than 8 surface pixels");
+        assert!(scale_y * 360.0 / 2.0 <= 4.0 + 1e-3, "a glyph pixel is no bigger than 4 surface pixels");
     }
 
     #[test]
