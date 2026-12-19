@@ -63,6 +63,9 @@ const LIGHT: [f32; 3] = [0.20, 0.19, 0.23];
 const CUBE: [f32; 3] = [0.13, 0.83, 0.93];
 /// The stage's one colour until it has textures: a light grey that reads against the dark ground and the clear.
 const STAGE: [f32; 3] = [0.62, 0.62, 0.60];
+/// The direction the stage's one light comes from: above and a little ahead. Untextured, this shading is the only thing
+/// that makes the road, its camber and its verges legible instead of one flat grey mass.
+const SUN: [f32; 3] = [0.30, 0.90, 0.32];
 
 /// A vertex: position in metres, then colour.
 #[repr(C)]
@@ -372,7 +375,7 @@ impl Scene {
         if triangles == 0 || geometry.positions.is_empty() || geometry.bounds.is_none() {
             return Ok(0);
         }
-        let vertices = stage_vertices(&geometry.positions);
+        let vertices = stage_vertices(&geometry.positions, &geometry.indices);
         let indices = &geometry.indices[..triangles * 3];
         let vertex_bytes = (vertices.len() * std::mem::size_of::<Vertex>()) as u64;
         let index_bytes = (indices.len() * std::mem::size_of::<u32>()) as u64;
@@ -606,8 +609,40 @@ pub fn cube(height: f32) -> Vec<Vertex> {
 }
 
 /// The stage's positions as the scene's vertices, all in the one unlit colour it is drawn with until it has textures.
-fn stage_vertices(positions: &[[f32; 3]]) -> Vec<Vertex> {
-    positions.iter().map(|position| Vertex { position: *position, colour: STAGE }).collect()
+/// The stage's vertices with a shade from the face normals the indices give them.
+fn stage_vertices(positions: &[[f32; 3]], indices: &[u32]) -> Vec<Vertex> {
+    let mut normals = vec![[0.0f32; 3]; positions.len()];
+    for triangle in indices.chunks_exact(3) {
+        let corners = [triangle[0] as usize, triangle[1] as usize, triangle[2] as usize];
+        let [a, b, c] = corners.map(|index| positions[index]);
+        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        let normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        for index in corners {
+            for (sum, value) in normals[index].iter_mut().zip(normal) {
+                *sum += value;
+            }
+        }
+    }
+    positions
+        .iter()
+        .zip(normals)
+        .map(|(position, normal)| Vertex { position: *position, colour: shade(normal) })
+        .collect()
+}
+
+/// The stage's grey, darker where the face turns away from [`SUN`]; never black, so an unlit face still reads.
+fn shade(normal: [f32; 3]) -> [f32; 3] {
+    let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+    let sun = (SUN[0] * SUN[0] + SUN[1] * SUN[1] + SUN[2] * SUN[2]).sqrt();
+    if !(length > 0.0) || !length.is_finite() || !sun.is_finite() || sun == 0.0 {
+        return STAGE;
+    }
+    let unit = [normal[0] / length, normal[1] / length, normal[2] / length];
+    // The absolute dot: a stage's winding is not reliable, so a face is lit from whichever side it is seen.
+    let lambert = ((unit[0] * SUN[0] + unit[1] * SUN[1] + unit[2] * SUN[2]) / sun).abs();
+    let value = 0.30 + 0.70 * lambert;
+    [STAGE[0] * value, STAGE[1] * value, STAGE[2] * value]
 }
 
 #[cfg(test)]
@@ -723,18 +758,41 @@ mod tests {
     }
 
     #[test]
-    fn the_stage_keeps_every_position_and_takes_one_colour() {
-        let positions = [[1.5, 2.0, -3.0], [4.0, 5.0, 6.0]];
-        let vertices = stage_vertices(&positions);
+    fn the_stage_keeps_every_position_and_shades_it_by_its_normal() {
+        // A horizontal quad and a vertical wall, two triangles each.
+        let positions = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 0.0, 1.0],
+            [0.0, 0.0, 1.0],
+            [2.0, 0.0, 0.0],
+            [2.0, 1.0, 0.0],
+            [2.0, 1.0, 1.0],
+            [2.0, 0.0, 1.0],
+        ];
+        let indices = [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7];
+        let vertices = stage_vertices(&positions, &indices);
         assert_eq!(vertices.len(), positions.len());
         for (vertex, position) in vertices.iter().zip(positions) {
             assert_eq!(vertex.position, position, "a position is not moved or swapped");
-            assert_eq!(vertex.colour, STAGE, "the stage is drawn in one colour");
         }
+        let ground = vertices[0].colour;
+        let wall = vertices[4].colour;
+        assert!(ground.iter().all(|channel| *channel > 0.5), "the ground faces the sun: {ground:?}");
+        assert!(wall.iter().all(|channel| *channel < ground[0]), "the wall turns away: {wall:?}");
+        assert!(vertices.iter().all(|vertex| vertex.colour.iter().all(|channel| *channel > 0.1)), "never black");
+    }
+
+    #[test]
+    fn a_triangle_with_no_area_is_the_plain_colour_not_a_number() {
+        let positions = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]];
+        let vertices = stage_vertices(&positions, &[0, 1, 2]);
+        assert_eq!(vertices[0].colour, STAGE);
+        assert!(vertices.iter().all(|vertex| vertex.colour.iter().all(|channel| channel.is_finite())));
     }
 
     #[test]
     fn an_empty_stage_makes_no_vertices() {
-        assert!(stage_vertices(&[]).is_empty());
+        assert!(stage_vertices(&[], &[]).is_empty());
     }
 }
