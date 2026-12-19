@@ -91,6 +91,9 @@ pub struct Lists {
     pub first_stage: Option<String>,
     /// The first stage's `StageName`, when `Tracks.ini` has one: the name a player should read.
     pub first_stage_name: Option<String>,
+    /// Every stage's file name, and the name a player reads for it (`None` when `Tracks.ini` has no `StageName`).
+    pub stage_ids: Vec<String>,
+    pub stage_names: Vec<Option<String>>,
 }
 
 impl Lists {
@@ -125,6 +128,8 @@ pub fn lists(folder: &Path) -> Result<Lists, String> {
         // The file name, not the display name: `SS1` is what a player reads and `Maps\track-54` is what opens.
         first_stage: stages.first().map(|(id, _)| id.clone()),
         first_stage_name: stages.first().and_then(|(_, display)| display.clone()),
+        stage_ids: stages.iter().map(|(id, _)| id.clone()).collect(),
+        stage_names: stages.iter().map(|(_, display)| display.clone()).collect(),
     })
 }
 
@@ -357,7 +362,15 @@ mod tests {
     #[test]
     fn the_start_screens_answer_says_ok_or_missing() {
         let ready = Report { missing: Vec::new(), ngp: true };
-        let lists = Lists { cars: 118, stages: 42, first_car: None, first_stage: None, first_stage_name: None };
+        let lists = Lists {
+            cars: 118,
+            stages: 42,
+            first_car: None,
+            first_stage: None,
+            first_stage_name: None,
+            stage_ids: Vec::new(),
+            stage_names: Vec::new(),
+        };
         assert_eq!(summary(&ready, Some(&lists)), "ok\nall there, NGP physics: there; 118 cars, 42 stages\n");
 
         let empty = Report { missing: vec!["misc.rbz".to_owned()], ngp: false };

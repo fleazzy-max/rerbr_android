@@ -520,21 +520,29 @@ impl Shell {
                         .and_then(|lists| lists.stage_display())
                         .unwrap_or_else(|| rbr_formats::stage_files::name(&stage).to_owned());
                     let shown = crate::text::plain(&shown);
-                    // Step two: read the geometry and count it. A failure is a sentence on the same line, not a blank
-                    // screen and not a process that dies.
-                    match crate::stage::probe(folder, &stage) {
-                        Ok(summary) => {
-                            logging::info(&format!(
-                                "stage: {} bytes, {} meshes, {} vertices, {} triangles (files: {stage})",
-                                summary.bytes, summary.meshes, summary.vertices, summary.triangles
-                            ));
-                            self.stage_line = format!("stage: {shown} - {}", summary.counts());
-                        }
-                        Err(e) => {
-                            logging::error(&format!("stage {stage}: {e}"));
-                            self.stage_line = format!("stage: {shown} - {e}");
-                        }
+                    // What is actually in the install, by name: this is how a stage the lists name and the readers
+                    // cannot find is diagnosed from the phone.
+                    for line in crate::stage::layout(folder) {
+                        logging::info(&line);
                     }
+                    // The first stage is not always one whose files are there, so the list is tried in order and every
+                    // attempt is logged. Which one won is used in the next build; this one only reports.
+                    let ids = self.lists.as_ref().map(|lists| lists.stage_ids.clone()).unwrap_or_default();
+                    let (winner, reports) = crate::stage::try_stages(folder, &ids, 8);
+                    for report in &reports {
+                        logging::info(&format!("stage try: {report}"));
+                    }
+                    match &winner {
+                        Some((id, summary)) => logging::info(&format!(
+                            "stage readable: {id} - {} bytes, {} meshes, {} vertices, {} triangles",
+                            summary.bytes, summary.meshes, summary.vertices, summary.triangles
+                        )),
+                        None => logging::error("stage: none of the first stages in the list could be read"),
+                    }
+                    // The line keeps naming the first stage, with the reason it could not be read.
+                    let first = reports.first().cloned().unwrap_or_else(|| "no stage in the list".to_owned());
+                    let reason = first.split_once(": ").map_or(first.as_str(), |(_, reason)| reason);
+                    self.stage_line = format!("stage: {shown} - {reason}");
                     logging::info(&format!("stage line: {}", self.stage_line));
                 }
             }
