@@ -551,3 +551,52 @@ I fps 28.5 over 5.0 s, 143 frames, worst 12.0
 I physics: 1029 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
 I physics: 1080 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
 I suspended
+I rbr-android 0.1.0-alpha.10 starting
+I log: /storage/emulated/0/Android/media/dev.rerbr.android/rbr/logs/crash.log (copy: /data/user/0/dev.rerbr.android/files/logs/crash.log)
+I overlay: on
+I backend: Vulkan
+I adapter: AdapterInfo { name: "PowerVR Rogue GE8320", vendor: 4112, device: 571490328, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "PowerVR Rogue Vulkan Driver", driver_info: "1.13@5776728", backend: Vulkan, subgroup_min_size: 4, subgroup_max_size: 128, transient_saves_memory: Some(false), limit_bucket: None }
+I adapter limits: texture 4096x4096, array layers 2048, buffer 1073741824 bytes, storage buffer 134217728 bytes
+I quality: low (render scale 0.50, 1 frames in flight, chosen from the adapter's name)
+I surface 778x360 Rgba8UnormSrgb of a 1555x720 screen, at most 4096 on a side
+I touch layout: steering 0.45, deadzone 0.08, sensitivity 1.00, brake [0.55, 0.0, 0.45, 0.5], throttle [0.55, 0.5, 0.45, 0.5], handbrake [0.44, 0.0, 0.12, 0.2]
+I window and surface ready
+I content: base only · limits: texture 4096 px, 512 MB · base /storage/emulated/0/Android/media/dev.rerbr.android/rbr · car list /storage/emulated/0/Android/media/dev.rerbr.android/rbr/Cars/Cars.ini · texture limit 4096 px
+I game files: /storage/emulated/0/Android/media/dev.rerbr.android/rbr — all there, NGP physics: there
+I game lists: 8 cars, 68 stages (first car: Cars\xsara\xsara.sgc, first stage: Maps\track-4)
+I maps: 0 folders, 712 files in /storage/emulated/0/Android/media/dev.rerbr.android/rbr/Maps
+I maps folders: 
+I maps files: Clouds.ini, Clouds.lbs, Clouds.trk, Clouds_textures.rbz, PS_Arctic.ini, PS_Arctic_LOW.ini, PS_Australia.ini, PS_Australia_LOW.ini
+I stage try: Maps\track-4: track-4.lbs: not found
+I stage try: Maps\track-5: track-5.lbs: not found
+I stage try: Maps\track-10: track-10.lbs: not found
+I stage try: Maps\track-11: track-11.lbs: not found
+I stage try: Maps\track-12: track-12.lbs: not found
+I stage try: Maps\track-13: track-13.lbs: not found
+I stage try: Maps\track-14: track-14.lbs: not found
+I stage try: Maps\track-15: track-15.lbs: not found
+E stage: none of the first stages in the list could be read
+I stage line: stage: track-4 - track-4.lbs: not found
+I physics: 0 steps, cube at (0.00, 2.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I scene: 778x360, draw distance 40 m, textures up to 4096 px
+I first frame presented
+I surface 778x360 of a 1555x720 screen
+I physics: 52 steps, cube at (0.00, 0.65, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 103 steps, cube at (0.00, 0.34, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 155 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 205 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 257 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 312 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 363 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 414 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 466 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 517 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I fps 30.1 over 5.0 s, 151 frames, worst 6.3
+I physics: 570 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 621 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 672 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 725 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 777 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 830 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I physics: 881 steps, cube at (0.00, 0.00, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0
+I suspended

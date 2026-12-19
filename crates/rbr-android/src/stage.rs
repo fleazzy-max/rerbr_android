@@ -39,12 +39,73 @@ pub fn stage_id(_install: &Path, stage: &str) -> String {
     rbr_formats::stage_files::name(stage).to_owned()
 }
 
-/// Reads a stage's geometry through the desktop's own reader and counts it.
+/// A folder's files by lowercased name, read once.
+///
+/// The game's files are named as Windows named them and Android is case-sensitive, so `Track-4.lbs` and
+/// `track-4.lbs` are two different files here and one file on the install the player copied over. Every lookup goes
+/// through this map, the way the desktop's own `stage_files::file_in` matches names ignoring case.
+pub struct Index {
+    files: std::collections::HashMap<String, std::path::PathBuf>,
+}
+
+impl Index {
+    /// Lists `dir` once. A folder that cannot be read is an empty index, not an error: the reason a stage is missing
+    /// is then said by the lookup that fails.
+    pub fn of(dir: &Path) -> Index {
+        let mut files = std::collections::HashMap::new();
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                if entry.path().is_file() {
+                    files.insert(entry.file_name().to_string_lossy().to_lowercase(), entry.path());
+                }
+            }
+        }
+        Index { files }
+    }
+
+    pub fn get(&self, file: &str) -> Option<&std::path::Path> {
+        self.files.get(&file.to_lowercase()).map(std::path::PathBuf::as_path)
+    }
+
+    /// Every file whose name contains `needle`, ignoring case, sorted, for the log.
+    pub fn containing(&self, needle: &str, limit: usize) -> Vec<String> {
+        let needle = needle.to_lowercase();
+        let mut names: Vec<String> = self
+            .files
+            .iter()
+            .filter(|(key, _)| key.contains(&needle))
+            .map(|(_, path)| path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default())
+            .collect();
+        names.sort();
+        names.truncate(limit);
+        names
+    }
+}
+
+/// Reads a stage's geometry the way the desktop does — `<name>.lbs`, matched ignoring case in the folder the name
+/// points at — and counts it.
+///
+/// `rbr_render::stage::load` opens `stage_files::file_in(maps, name, "lbs")`, whose `in_dir` matches ignoring case;
+/// asking `Data::resolve` for `Maps\track-4.lbs` instead is case-sensitive and found nothing on an install whose
+/// files are `Track-4.lbs`.
 pub fn probe(install: &Path, stage: &str) -> Result<Summary, String> {
-    let data = rbr_formats::data::Data::new(install, None);
+    let maps = install.join("Maps");
     let id = stage_id(install, stage);
-    let bytes = rbr_formats::stage_files::read(&data, &id, "lbs")?;
-    let parsed = rbr_formats::lbs::parse(&bytes).map_err(|e| format!("lbs::parse: {e}"))?;
+    let as_path = Path::new(&id);
+    let (dir, file) = match as_path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        Some(parent) => (parent.to_path_buf(), rbr_formats::stage_files::name(&id).to_owned()),
+        None => (maps.clone(), id.clone()),
+    };
+    let wanted = format!("{file}.lbs");
+    let index = Index::of(&dir);
+    let path = index
+        .get(&wanted)
+        .ok_or_else(|| format!("{wanted}: not in {} ({} files there)", dir.display(), index.files.len()))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if rbr_formats::stage_files::encrypted(&bytes) {
+        return Err(format!("{}: encrypted by RallySimFans (not readable)", path.display()));
+    }
+    let parsed = rbr_formats::lbs::parse(&bytes).map_err(|e| format!("lbs::parse on {}: {e}", path.display()))?;
     Ok(count(&parsed.chunks, bytes.len()))
 }
 
@@ -90,6 +151,10 @@ pub fn layout(install: &Path) -> Vec<String> {
     let mut lines = vec![format!("maps: {} folders, {} files in {}", folders.len(), files.len(), maps.display())];
     lines.push(format!("maps folders: {}", take(&folders, 8).join(", ")));
     lines.push(format!("maps files: {}", take(&files, 8).join(", ")));
+    // The names that look like stages, up to sixty: what the install actually calls them, which is the one fact a
+    // naming fault needs and the log can carry.
+    let index = Index::of(&maps);
+    lines.push(format!("maps track*: {}", index.containing("track", 60).join(", ")));
     for folder in take(&folders, 3) {
         let mut inner = Vec::new();
         if let Ok(entries) = std::fs::read_dir(maps.join(&folder)) {
@@ -175,6 +240,44 @@ mod tests {
         assert!(lines.contains("101-Autiovaara II"), "{lines}");
         assert!(lines.contains("track-4.lbs"), "{lines}");
         assert!(lines.starts_with("maps: 1 folders, 1 files"), "{lines}");
+    }
+
+    #[test]
+    fn a_lookup_ignores_case_the_way_the_install_does() {
+        // The A04e's install is capitalised as Windows named it: `Clouds.lbs`, and its stages likewise.
+        let install = temp("case");
+        let maps = install.join("Maps");
+        std::fs::create_dir_all(&maps).expect("a maps folder");
+        std::fs::write(maps.join("Track-4.LBS"), b"geometry").expect("a stage file");
+        let index = Index::of(&maps);
+        assert!(index.get("track-4.lbs").is_some(), "lower case query, upper case file");
+        assert!(index.get("TRACK-4.LBS").is_some(), "upper case query");
+        assert!(index.get("track-5.lbs").is_none(), "a file that is not there");
+        assert_eq!(index.containing("track", 60), vec!["Track-4.LBS".to_owned()]);
+    }
+
+    #[test]
+    fn a_stage_file_that_is_there_is_read_even_with_another_case() {
+        // `probe` finds `Track-4.LBS` for `Maps\track-4`, then says the file is not a stage — which is the proof the
+        // lookup matched. "not found" here would be the old fault.
+        let install = temp("case-probe");
+        let maps = install.join("Maps");
+        std::fs::create_dir_all(&maps).expect("a maps folder");
+        std::fs::write(maps.join("Track-4.LBS"), b"not really a stage").expect("a stage file");
+        let error = probe(&install, "Maps\\track-4").expect_err("garbage is not geometry");
+        assert!(error.contains("lbs::parse"), "{error}");
+        assert!(error.contains("Track-4.LBS"), "the error names the file it read: {error}");
+    }
+
+    #[test]
+    fn a_stage_that_is_not_there_says_how_many_files_the_folder_holds() {
+        let install = temp("case-missing");
+        let maps = install.join("Maps");
+        std::fs::create_dir_all(&maps).expect("a maps folder");
+        std::fs::write(maps.join("Clouds.lbs"), b"x").expect("a file");
+        let error = probe(&install, "Maps\\track-4").expect_err("no such stage");
+        assert!(error.contains("not in"), "{error}");
+        assert!(error.contains("1 files there"), "the folder was listed: {error}");
     }
 
     #[test]
