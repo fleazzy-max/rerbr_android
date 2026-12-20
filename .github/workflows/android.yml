@@ -230,6 +230,7 @@ jobs:
           path: |
             logcat.txt
             logcat-immediate.txt
+            logcat-picked.txt
             screen.png
             ui.xml
           if-no-files-found: warn

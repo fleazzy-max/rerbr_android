@@ -67,6 +67,17 @@ if adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb pull /sdcard
         | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' | head -1)
 fi
 echo "start button bounds: $point"
+
+# What a player does to get into the game: the launcher, then Start game. The game activity is not exported, so every
+# start after the first has to go through it.
+start_game() {
+    adb shell am start -W -n dev.rerbr.android/.StartActivity || true
+    sleep 4
+    if [ -n "$point" ]; then
+        set -- $point
+        adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+    fi
+}
 grep -q "Game files not ready" ui.xml && echo "::warning title=Stub install rejected::the launcher still says the game files are missing"
 
 if [ -n "$point" ]; then
@@ -119,7 +130,7 @@ push settings.txt "$install/settings.txt" || exit 1
 adb shell am force-stop dev.rerbr.android
 sleep 3
 adb logcat -c
-adb shell am start -W -n dev.rerbr.android/.StartActivity || true
+start_game
 # The emulator is slow and `am start -W` has been seen to take longer than a fixed sleep: poll for the line instead,
 # and say what the app did log if it never comes.
 taken=no
@@ -145,4 +156,42 @@ if ! grep -qE "ReRBR.*present: (Immediate of|Immediate is not offered)" logcat-i
 fi
 echo "present = immediate was read and answered"
 grep -E "ReRBR.*present: " logcat-immediate.txt | tail -2
+
+# Import from phone storage. The picker (Picker.java) writes the chosen folder's path into picked_folder.txt in the
+# app's own folder; the native side reads it on the next resume, checks it, and remembers it in settings.txt. That is
+# what is exercised here, with a folder outside the app's own, in a place a file manager can reach — the same route the
+# owner's phone takes, minus the tap on the system chooser, which no test can drive.
+picked=/sdcard/Games/RBR
+adb shell mkdir -p "$picked/Cars" "$picked/Maps"
+push Cars.ini "$picked/Cars/Cars.ini" || exit 1
+push Tracks.ini "$picked/Maps/Tracks.ini" || exit 1
+adb shell run-as dev.rerbr.android sh -c "echo $picked > files/picked_folder.txt" || exit 1
+adb shell am force-stop dev.rerbr.android
+sleep 3
+adb logcat -c
+start_game
+picked_seen=no
+for _ in $(seq 1 20); do
+    sleep 3
+    adb logcat -d > logcat-picked.txt
+    if grep -q "ReRBR.*game lists: " logcat-picked.txt; then
+        picked_seen=yes
+        break
+    fi
+done
+if [ "$picked_seen" = no ]; then
+    echo "::error title=No lists after the pick::the game never read a game folder after the folder was chosen"
+    grep -E "ReRBR" logcat-picked.txt | tail -20 || echo "(none)"
+    exit 1
+fi
+grep -E "ReRBR.*(picker: |settings: game|game lists: )" logcat-picked.txt | tail -6 || true
+if ! grep -q "ReRBR.*picker: $picked" logcat-picked.txt; then
+    echo "::error title=Pick not read::picked_folder.txt was not taken as the game folder"
+    exit 1
+fi
+if ! grep -q "ReRBR.*settings: game = $picked" logcat-picked.txt; then
+    echo "::error title=Pick not remembered::the chosen folder did not reach settings.txt"
+    exit 1
+fi
+echo "the chosen folder was read, checked and remembered"
 grep -E "ReRBR.*(present: |fps: )" logcat-immediate.txt | tail -6 || true
