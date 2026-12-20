@@ -44,6 +44,8 @@ pub const MAX_INDICES: usize = 2_000_000;
 pub struct Drawable {
     /// Vertex positions, stage metres, y up.
     pub positions: Vec<[f32; 3]>,
+    /// The first texture coordinate of each position, from its view's slot layout; `[0, 0]` when the slot has none.
+    pub uvs: Vec<[f32; 2]>,
     /// Three indices a triangle, into `positions`.
     pub indices: Vec<u32>,
     /// The texture id each triangle's draw named first, one a triangle; `u32::MAX` when its draw named none. A tint
@@ -368,6 +370,34 @@ pub fn probe(install: &Path, stage: &str) -> Result<Loaded, String> {
 /// its view's index buffer, from `start_index`, `prim_count` triangles; each `u16` index is absolute in that view.
 /// Triangles whose index names a vertex past the view's count are dropped, as the desktop drops them: some RSF stages
 /// (141, 176, 177) index outside the range their chunk names.
+/// Where a slot's first texture coordinate sits in its vertex, from `rbr-render`'s `slot_layout`: slot 0 has none, 5 and
+/// 7 at 16, 6 and 8 at 28.
+pub fn uv_offset(slot: usize) -> Option<usize> {
+    match slot {
+        0 => None,
+        5 | 7 => Some(16),
+        6 | 8 => Some(28),
+        _ => None,
+    }
+}
+
+/// The texture coordinate of vertex `vertex` in `view`, `[0, 0]` when the slot has none or the bytes do not lie inside
+/// the buffer.
+pub fn uv_at(view: &rbr_formats::lbs::Buffers<'_>, vertex: usize, slot: usize) -> [f32; 2] {
+    let Some(offset) = uv_offset(slot) else { return [0.0; 2] };
+    let Some(start) = vertex.checked_mul(view.stride).and_then(|start| start.checked_add(offset)) else {
+        return [0.0; 2];
+    };
+    let Some(bytes) = view.vertices.get(start..start + 8) else { return [0.0; 2] };
+    let value = |at: usize| f32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+    let uv = [value(0), value(4)];
+    if uv.iter().all(|value| value.is_finite()) {
+        uv
+    } else {
+        [0.0; 2]
+    }
+}
+
 pub fn drawable(chunks: &[rbr_formats::lbs::Chunk<'_>]) -> Drawable {
     drawable_within(chunks, MAX_VERTICES, MAX_INDICES)
 }
@@ -393,6 +423,7 @@ fn drawable_within(chunks: &[rbr_formats::lbs::Chunk<'_>], max_vertices: usize, 
                         break;
                     }
                     let position = view.position(vertex).unwrap_or([0.0; 3]);
+                    out.uvs.push(uv_at(view, vertex, slot));
                     if position.iter().all(|value| value.is_finite()) {
                         out.bounds = Some(grow(out.bounds, position));
                     } else {
@@ -729,6 +760,40 @@ mod tests {
             bytes.extend_from_slice(&0.0f32.to_le_bytes());
         }
         bytes
+    }
+
+    /// One vertex of `stride` bytes with `uv` written at `offset`, everything else zero.
+    fn vertex_with_uv(stride: usize, offset: usize, uv: [f32; 2]) -> Vec<u8> {
+        let mut bytes = vec![0u8; stride];
+        for (i, value) in uv.iter().enumerate() {
+            let at = offset + 4 * i;
+            bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn each_slot_reads_its_texture_coordinate_where_its_layout_puts_it() {
+        // Slot, stride and the offset `rbr-render`'s `slot_layout` gives that slot's TEXCOORD0.
+        for (slot, stride, offset) in
+            [(0usize, 16usize, None), (5, 32, Some(16)), (6, 48, Some(28)), (7, 40, Some(16)), (8, 64, Some(28))]
+        {
+            let bytes = offset.map_or_else(|| vec![0u8; stride], |offset| vertex_with_uv(stride, offset, [0.25, 0.75]));
+            let view = rbr_formats::lbs::Buffers { indices: &[], vertices: &bytes, vertex_count: 1, stride };
+            let uv = uv_at(&view, 0, slot);
+            match offset {
+                Some(_) => assert_eq!(uv, [0.25, 0.75], "slot {slot} reads its own texture coordinate"),
+                None => assert_eq!(uv, [0.0, 0.0], "slot {slot} has none"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_texture_coordinate_outside_the_buffer_or_not_a_number_is_zero() {
+        let bytes = vertex_with_uv(32, 16, [f32::NAN, 1.0]);
+        let view = rbr_formats::lbs::Buffers { indices: &[], vertices: &bytes, vertex_count: 1, stride: 32 };
+        assert_eq!(uv_at(&view, 0, 5), [0.0, 0.0], "not a number is not a coordinate");
+        assert_eq!(uv_at(&view, 7, 5), [0.0, 0.0], "a vertex past the buffer is not a coordinate");
     }
 
     #[test]

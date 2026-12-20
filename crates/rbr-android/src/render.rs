@@ -73,13 +73,14 @@ const SUN: [f32; 3] = [0.30, 0.90, 0.32];
 struct Vertex {
     position: [f32; 3],
     colour: [f32; 3],
+    uv: [f32; 2],
 }
 
 #[cfg(target_os = "android")]
 const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
     array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
     step_mode: wgpu::VertexStepMode::Vertex,
-    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2],
 };
 
 const SHADER: &str = r"
@@ -89,14 +90,20 @@ struct Camera {
 
 @group(0) @binding(0) var<uniform> camera: Camera;
 
+// The material's texture, or a white texel when it has none: the vertex colour then shows through unchanged.
+@group(1) @binding(0) var material_texture: texture_2d<f32>;
+@group(1) @binding(1) var material_sampler: sampler;
+
 struct In {
     @location(0) position: vec3<f32>,
     @location(1) colour: vec3<f32>,
+    @location(2) uv: vec2<f32>,
 };
 
 struct Out {
     @builtin(position) clip: vec4<f32>,
     @location(0) colour: vec3<f32>,
+    @location(1) uv: vec2<f32>,
 };
 
 @vertex
@@ -104,6 +111,7 @@ fn vs_main(in: In) -> Out {
     var out: Out;
     out.clip = camera.view_proj * vec4<f32>(in.position, 1.0);
     out.colour = in.colour;
+    out.uv = in.uv;
     return out;
 }
 
@@ -112,12 +120,13 @@ fn vs_screen(in: In) -> Out {
     var out: Out;
     out.clip = vec4<f32>(in.position.xy, 0.0, 1.0);
     out.colour = in.colour;
+    out.uv = in.uv;
     return out;
 }
 
 @fragment
 fn fs_main(in: Out) -> @location(0) vec4<f32> {
-    return vec4<f32>(in.colour, 1.0);
+    return vec4<f32>(in.colour * textureSample(material_texture, material_sampler, in.uv).rgb, 1.0);
 }
 ";
 
@@ -187,6 +196,16 @@ struct StageMesh {
     indices: wgpu::Buffer,
     index_count: u32,
     view: stage::View,
+    /// One per material run in the index buffer: its texture's bind group and the range to draw.
+    batches: Vec<Batch>,
+}
+
+/// A run of triangles that share a material, and the bind group its texture is in.
+#[cfg(target_os = "android")]
+struct Batch {
+    group: wgpu::BindGroup,
+    first: u32,
+    count: u32,
 }
 
 /// The scene, and the GPU objects it needs. Rebuilt when the surface changes size.
@@ -202,6 +221,12 @@ pub struct Scene {
     index_count: u32,
     camera: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
+    material_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    /// A white 1×1 texture: a material with no texture keeps its vertex tint, and so do the cube, the ground and the text.
+    white: wgpu::BindGroup,
+    /// Why the textured pipeline could not be built, when it could not: the stage is then drawn untextured.
+    texture_error: Option<String>,
     depth: wgpu::TextureView,
     /// Where the cube's vertices start in the vertex buffer, in vertices.
     cube_at: u64,
@@ -245,9 +270,41 @@ impl Scene {
             layout: &bind_layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: camera.as_entire_binding() }],
         });
+        let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("material"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("material"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let white = white_group(device, &material_layout, &sampler);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("scene"),
-            bind_group_layouts: &[Some(&bind_layout)],
+            bind_group_layouts: &[Some(&bind_layout), Some(&material_layout)],
             immediate_size: 0,
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -349,6 +406,10 @@ impl Scene {
             index_count: ground_indices.len() as u32,
             camera,
             bind_group,
+            material_layout,
+            sampler,
+            white,
+            texture_error: None,
             depth,
             cube_at,
             stage: None,
@@ -367,7 +428,9 @@ impl Scene {
     pub fn set_stage(
         &mut self,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         geometry: &stage::Drawable,
+        textures: &crate::textures::Loaded,
         view: stage::View,
     ) -> Result<usize, String> {
         use wgpu::util::DeviceExt;
@@ -375,7 +438,7 @@ impl Scene {
         if triangles == 0 || geometry.positions.is_empty() || geometry.bounds.is_none() {
             return Ok(0);
         }
-        let vertices = stage_vertices(&geometry.positions, &geometry.indices, &geometry.materials);
+        let vertices = stage_vertices(&geometry.positions, &geometry.uvs, &geometry.indices, &geometry.materials);
         let indices = &geometry.indices[..triangles * 3];
         let vertex_bytes = (vertices.len() * std::mem::size_of::<Vertex>()) as u64;
         let index_bytes = (indices.len() * std::mem::size_of::<u32>()) as u64;
@@ -396,13 +459,50 @@ impl Scene {
             contents: bytemuck::cast_slice(indices),
             usage: wgpu::BufferUsages::INDEX,
         });
+        let batches = self.batches(device, queue, &geometry.materials, textures);
         self.stage = Some(StageMesh {
             vertices: vertex_buffer,
             indices: index_buffer,
             index_count: (triangles * 3) as u32,
             view,
+            batches,
         });
         Ok(triangles)
+    }
+
+    /// The material runs of the index buffer, each with the bind group of its texture.
+    ///
+    /// A material whose texture is missing or could not be uploaded gets the white texel, so its vertices keep their
+    /// tint: one bad texture costs that material's picture, never the stage.
+    fn batches(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        materials: &[u32],
+        textures: &crate::textures::Loaded,
+    ) -> Vec<Batch> {
+        let mut runs: Vec<(u32, u32, u32)> = Vec::new();
+        for (triangle, material) in materials.iter().enumerate() {
+            match runs.last_mut() {
+                Some((run, _, count)) if *run == *material => *count += 3,
+                _ => runs.push((*material, triangle as u32 * 3, 3)),
+            }
+        }
+        runs.into_iter()
+            .map(|(material, first, count)| {
+                let group = textures
+                    .textures
+                    .get(&material)
+                    .and_then(|texture| material_group(device, queue, &self.material_layout, &self.sampler, texture))
+                    .unwrap_or_else(|| self.white.clone());
+                Batch { group, first, count }
+            })
+            .collect()
+    }
+
+    /// Why the textured pipeline could not be built, when it could not.
+    pub fn texture_error(&self) -> Option<&str> {
+        self.texture_error.as_deref()
     }
 
     /// Puts `text` at the bottom of the screen, in the renderer's own font.
@@ -426,7 +526,7 @@ impl Scene {
             let (x1, y1) = (pixel.x + pixel.size_x * 0.9, pixel.y + pixel.size_y * 0.9);
             let colour = [0.95, 0.94, 0.96];
             for (x, y) in [(x0, y0), (x1, y0), (x1, y1), (x0, y0), (x1, y1), (x0, y1)] {
-                vertices.push(Vertex { position: [x, y, 0.0], colour });
+                vertices.push(Vertex { position: [x, y, 0.0], colour, uv: [0.0, 0.0] });
             }
         }
         let take = vertices.len().min(OVERLAY_VERTICES);
@@ -456,6 +556,7 @@ impl Scene {
         });
         pass.set_pipeline(&self.overlay_pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_bind_group(1, &self.white, &[]);
         pass.set_vertex_buffer(0, self.overlay_vertices.slice(..));
         pass.draw(0..self.overlay_count, 0..1);
     }
@@ -528,15 +629,104 @@ impl Scene {
             Some(stage) => {
                 pass.set_vertex_buffer(0, stage.vertices.slice(..));
                 pass.set_index_buffer(stage.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..stage.index_count, 0, 0..1);
+                if stage.batches.is_empty() {
+                    pass.set_bind_group(1, &self.white, &[]);
+                    pass.draw_indexed(0..stage.index_count, 0, 0..1);
+                }
+                for batch in &stage.batches {
+                    pass.set_bind_group(1, &batch.group, &[]);
+                    pass.draw_indexed(batch.first..batch.first + batch.count, 0, 0..1);
+                }
             }
             None => {
                 pass.set_vertex_buffer(0, self.vertices.slice(..));
                 pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.set_bind_group(1, &self.white, &[]);
                 pass.draw_indexed(0..self.index_count, 0, 0..1);
             }
         }
     }
+}
+
+/// A 1×1 white texture's bind group: what a material without a texture is drawn with.
+#[cfg(target_os = "android")]
+fn white_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, sampler: &wgpu::Sampler) -> wgpu::BindGroup {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("white"),
+        size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("white"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&texture.create_view(&Default::default())),
+            },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
+        ],
+    })
+}
+
+/// A material's texture, uploaded with its mip chain, in a bind group. `None` when the GPU will not take it, and the
+/// caller then draws that material with the white texel.
+#[cfg(target_os = "android")]
+fn material_group(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    texture: &crate::textures::Texture,
+) -> Option<wgpu::BindGroup> {
+    if texture.width == 0 || texture.height == 0 || texture.levels.is_empty() {
+        return None;
+    }
+    let gpu = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("material"),
+        size: wgpu::Extent3d { width: texture.width, height: texture.height, depth_or_array_layers: 1 },
+        mip_level_count: texture.levels.len() as u32,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let mut width = texture.width;
+    let mut height = texture.height;
+    for (level, pixels) in texture.levels.iter().enumerate() {
+        let expected = width as usize * height as usize * 4;
+        if pixels.len() < expected {
+            return None;
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &gpu,
+                mip_level: level as u32,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &pixels[..expected],
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) },
+            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        );
+        width = (width / 2).max(1);
+        height = (height / 2).max(1);
+    }
+    let view = gpu.create_view(&Default::default());
+    Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("material"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
+        ],
+    }))
 }
 
 #[cfg(target_os = "android")]
@@ -567,7 +757,7 @@ fn ground_plane() -> (Vec<Vertex>, Vec<u32>) {
             let z0 = z as f32 - half;
             let base = vertices.len() as u32;
             for (dx, dz) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
-                vertices.push(Vertex { position: [x0 + dx, 0.0, z0 + dz], colour });
+                vertices.push(Vertex { position: [x0 + dx, 0.0, z0 + dz], colour, uv: [0.0, 0.0] });
             }
             indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
         }
@@ -603,14 +793,14 @@ pub fn cube(height: f32) -> Vec<Vertex> {
         let x = if corner & 1 == 0 { -0.5 } else { 0.5 };
         let z = if corner & 2 == 0 { -0.5 } else { 0.5 };
         let top = if corner & 4 == 0 { 0.0 } else { 1.0 };
-        vertices.push(Vertex { position: [x, y + top, z], colour: CUBE });
+        vertices.push(Vertex { position: [x, y + top, z], colour: CUBE, uv: [0.0, 0.0] });
     }
     vertices
 }
 
 /// The stage's positions as the scene's vertices, all in the one unlit colour it is drawn with until it has textures.
 /// The stage's vertices with a shade from the face normals the indices give them.
-fn stage_vertices(positions: &[[f32; 3]], indices: &[u32], materials: &[u32]) -> Vec<Vertex> {
+fn stage_vertices(positions: &[[f32; 3]], uvs: &[[f32; 2]], indices: &[u32], materials: &[u32]) -> Vec<Vertex> {
     // A vertex shared by two materials keeps the first one's tint: surfaces are separate meshes in practice, and a
     // seam is a shade, not a fault.
     let mut tints = vec![u32::MAX; positions.len()];
@@ -638,7 +828,12 @@ fn stage_vertices(positions: &[[f32; 3]], indices: &[u32], materials: &[u32]) ->
         .iter()
         .zip(normals)
         .zip(tints)
-        .map(|((position, normal), material)| Vertex { position: *position, colour: shade(normal, material) })
+        .enumerate()
+        .map(|(index, ((position, normal), material))| Vertex {
+            position: *position,
+            colour: shade(normal, material),
+            uv: uvs.get(index).copied().unwrap_or([0.0, 0.0]),
+        })
         .collect()
 }
 
@@ -797,7 +992,7 @@ mod tests {
         ];
         let indices = [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7];
         let materials = [u32::MAX; 4];
-        let vertices = stage_vertices(&positions, &indices, &materials);
+        let vertices = stage_vertices(&positions, &[[0.0, 0.0]; 8], &indices, &materials);
         assert_eq!(vertices.len(), positions.len());
         for (vertex, position) in vertices.iter().zip(positions) {
             assert_eq!(vertex.position, position, "a position is not moved or swapped");
@@ -812,7 +1007,7 @@ mod tests {
     #[test]
     fn a_triangle_with_no_area_is_the_plain_colour_not_a_number() {
         let positions = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]];
-        let vertices = stage_vertices(&positions, &[0, 1, 2], &[u32::MAX]);
+        let vertices = stage_vertices(&positions, &[[0.0, 0.0]; 3], &[0, 1, 2], &[u32::MAX]);
         assert_eq!(vertices[0].colour, STAGE);
         assert!(vertices.iter().all(|vertex| vertex.colour.iter().all(|channel| channel.is_finite())));
     }
@@ -823,11 +1018,11 @@ mod tests {
         let positions =
             [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0], [2.0, 0.0, 0.0], [3.0, 0.0, 0.0], [3.0, 0.0, 1.0]];
         let indices = [0, 1, 2, 3, 4, 5];
-        let vertices = stage_vertices(&positions, &indices, &[7, 9]);
+        let vertices = stage_vertices(&positions, &[[0.0, 0.0]; 6], &indices, &[7, 9]);
         assert_eq!(vertices[0].colour, vertices[1].colour, "one material, one colour");
         assert_ne!(vertices[0].colour, vertices[3].colour, "two materials, two colours");
         // The same id is the same colour on every stage, and no id is black or blown out.
-        let again = stage_vertices(&positions, &indices, &[7, 9]);
+        let again = stage_vertices(&positions, &[[0.0, 0.0]; 6], &indices, &[7, 9]);
         assert_eq!(again[3].colour, vertices[3].colour, "the tint is a hash of the id, not a random");
         assert!(vertices.iter().all(|vertex| vertex.colour.iter().all(|channel| *channel > 0.1 && *channel < 1.0)));
     }
@@ -835,14 +1030,53 @@ mod tests {
     #[test]
     fn a_draw_that_names_no_texture_keeps_the_plain_grey() {
         let positions = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
-        let tinted = stage_vertices(&positions, &[0, 1, 2], &[4]);
-        let plain = stage_vertices(&positions, &[0, 1, 2], &[u32::MAX]);
+        let tinted = stage_vertices(&positions, &[[0.0, 0.0]; 3], &[0, 1, 2], &[4]);
+        let plain = stage_vertices(&positions, &[[0.0, 0.0]; 3], &[0, 1, 2], &[u32::MAX]);
         assert_ne!(tinted[0].colour, plain[0].colour, "an id tints; no id does not");
         assert_eq!(tint(u32::MAX), STAGE);
     }
 
     #[test]
+    fn a_vertex_keeps_the_texture_coordinate_it_was_given() {
+        let positions = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+        let uvs = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
+        let vertices = stage_vertices(&positions, &uvs, &[0, 1, 2], &[3]);
+        assert_eq!(vertices.iter().map(|v| v.uv).collect::<Vec<_>>(), uvs.to_vec());
+        // A vertex with no coordinate of its own gets the origin rather than a panic.
+        let short = stage_vertices(&positions, &[[0.5, 0.5]], &[0, 1, 2], &[3]);
+        assert_eq!(short[2].uv, [0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_material_with_no_texture_keeps_its_tint() {
+        // The bind group hands such a material a white texel, so the vertex colour is what reaches the screen: this test
+        // pins the colour side of that, which is the half the host can check.
+        let positions = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+        let vertices = stage_vertices(&positions, &[[0.0, 0.0]; 3], &[0, 1, 2], &[u32::MAX]);
+        assert_eq!(vertices[0].colour, shade([0.0, 1.0, 0.0], u32::MAX), "no texture: the plain tint and its shade");
+        assert_ne!(vertices[0].colour, [1.0, 1.0, 1.0], "not white, or the tint would be lost");
+    }
+
+    #[test]
+    fn the_shader_has_the_entry_points_and_bindings_the_pipelines_name() {
+        for entry in ["fn vs_main", "fn vs_screen", "fn fs_main"] {
+            assert!(SHADER.contains(entry), "{entry} is missing from the shader");
+        }
+        for binding in [
+            "@group(0) @binding(0) var<uniform> camera",
+            "@group(1) @binding(0) var material_texture",
+            "@group(1) @binding(1) var material_sampler",
+        ] {
+            assert!(SHADER.contains(binding), "{binding} is missing from the shader");
+        }
+        assert!(
+            SHADER.contains("textureSample(material_texture, material_sampler, in.uv)"),
+            "the fragment stage samples the material"
+        );
+    }
+
+    #[test]
     fn an_empty_stage_makes_no_vertices() {
-        assert!(stage_vertices(&[], &[], &[]).is_empty());
+        assert!(stage_vertices(&[], &[], &[], &[]).is_empty());
     }
 }

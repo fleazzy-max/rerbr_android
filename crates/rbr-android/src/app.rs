@@ -217,6 +217,10 @@ struct Shell {
     stage_loaded: Option<stage::Loaded>,
     /// The stage camera's distance multiplier (`stage_camera` in `settings.txt`), read at every start.
     stage_camera: f32,
+    /// The stage whose files read (`track-4_E`), and the folder they came from: the texture archive and `.ini` are found
+    /// from these, not from the list's spelling.
+    stage_key: Option<String>,
+    stage_maps: Option<std::path::PathBuf>,
     /// The log a failure points at.
     log: Option<PathBuf>,
     /// A startup failure is said once, not on every resume that retries.
@@ -589,6 +593,10 @@ impl Shell {
                     }
                     // The line names the stage that read, and its counts. When none did, it names the first stage's
                     // reason — a file and a function (`track-4.lbs: not found`, `lbs::parse: …`), not a shrug.
+                    if let Some((_, loaded)) = &winner {
+                        self.stage_key = Some(loaded.summary.file.clone());
+                        self.stage_maps = Some(folder.to_path_buf());
+                    }
                     self.stage_line = match &winner {
                         Some((id, loaded)) => {
                             let summary = &loaded.summary;
@@ -691,7 +699,9 @@ impl Shell {
                     render::draw_distance(gpu.quality),
                 );
                 if let Some((loaded, view)) = stage {
-                    match scene.set_stage(&gpu.device, &loaded.geometry, view) {
+                    let textures =
+                        stage_textures(self.stage_maps.as_deref(), self.stage_key.as_deref(), &loaded.geometry);
+                    match scene.set_stage(&gpu.device, &gpu.queue, &loaded.geometry, &textures, view) {
                         Ok(0) => logging::error(
                             "stage: no drawable triangles or no finite box to frame; the ground and cube stay as the \
                              fallback",
@@ -711,6 +721,9 @@ impl Shell {
                         )),
                         Err(e) => logging::error(&format!("stage: {e}; the ground and cube stay as the fallback")),
                     }
+                }
+                if let Some(reason) = scene.texture_error() {
+                    logging::error(&format!("textures: {reason}; the stage is drawn untextured"));
                 }
                 scene
             }));
@@ -860,5 +873,53 @@ impl Shell {
             next.render_scale(),
             next.frames_in_flight()
         ));
+    }
+}
+
+/// The stage's textures: the `.ini`'s `[TextureInfo]`, the archive beside it, and the materials the geometry uses.
+///
+/// Nothing here fails the stage: a missing `.ini`, archive or texture is a log line, and the material keeps its tint.
+fn stage_textures(
+    maps: Option<&std::path::Path>,
+    key: Option<&str>,
+    geometry: &stage::Drawable,
+) -> crate::textures::Loaded {
+    let (Some(maps), Some(key)) = (maps, key) else {
+        return crate::textures::Loaded::default();
+    };
+    let sections = stage_ini(maps, key);
+    let mut ids = geometry.materials.clone();
+    ids.sort_unstable();
+    ids.dedup();
+    let loaded = crate::textures::load(maps, key, &sections, &ids);
+    logging::info(&loaded.report());
+    for line in &loaded.skipped {
+        logging::info(&format!("textures: {line}"));
+    }
+    loaded
+}
+
+/// The stage's `.ini`, by name ignoring case; no sections when it is not there or cannot be read.
+fn stage_ini(maps: &std::path::Path, key: &str) -> Vec<rbr_formats::ini::Section> {
+    let wanted = format!("{key}.ini").to_ascii_lowercase();
+    let path = std::fs::read_dir(maps).ok().into_iter().flatten().flatten().map(|entry| entry.path()).find(|path| {
+        path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.to_ascii_lowercase() == wanted)
+    });
+    let Some(path) = path else {
+        logging::info(&format!("textures: {key}.ini is not in {}", maps.display()));
+        return Vec::new();
+    };
+    match std::fs::read(&path) {
+        Ok(bytes) => match rbr_formats::ini::parse(&String::from_utf8_lossy(&bytes)) {
+            Ok(sections) => sections,
+            Err(e) => {
+                logging::info(&format!("textures: {}: {e:?}", path.display()));
+                Vec::new()
+            }
+        },
+        Err(e) => {
+            logging::info(&format!("textures: {}: {e}", path.display()));
+            Vec::new()
+        }
     }
 }
