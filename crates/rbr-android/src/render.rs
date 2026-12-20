@@ -240,7 +240,14 @@ pub struct Scene {
 #[cfg(target_os = "android")]
 impl Scene {
     /// Builds the scene for a surface of this size. `far` is the draw distance in metres.
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, width: u32, height: u32, far: f32) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
+        far: f32,
+    ) -> Self {
         use wgpu::util::DeviceExt;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scene"),
@@ -301,7 +308,7 @@ impl Scene {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
-        let white = white_group(device, &material_layout, &sampler);
+        let white = white_group(device, queue, &material_layout, &sampler);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("scene"),
             bind_group_layouts: &[Some(&bind_layout), Some(&material_layout)],
@@ -481,18 +488,11 @@ impl Scene {
         materials: &[u32],
         textures: &crate::textures::Loaded,
     ) -> Vec<Batch> {
-        let mut runs: Vec<(u32, u32, u32)> = Vec::new();
-        for (triangle, material) in materials.iter().enumerate() {
-            match runs.last_mut() {
-                Some((run, _, count)) if *run == *material => *count += 3,
-                _ => runs.push((*material, triangle as u32 * 3, 3)),
-            }
-        }
-        runs.into_iter()
-            .map(|(material, first, count)| {
-                let group = textures
-                    .textures
-                    .get(&material)
+        runs(materials, |material| textures.textures.contains_key(&material))
+            .into_iter()
+            .map(|(key, first, count)| {
+                let group = key
+                    .and_then(|material| textures.textures.get(&material))
                     .and_then(|texture| material_group(device, queue, &self.material_layout, &self.sampler, texture))
                     .unwrap_or_else(|| self.white.clone());
                 Batch { group, first, count }
@@ -650,7 +650,12 @@ impl Scene {
 
 /// A 1×1 white texture's bind group: what a material without a texture is drawn with.
 #[cfg(target_os = "android")]
-fn white_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, sampler: &wgpu::Sampler) -> wgpu::BindGroup {
+fn white_group(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("white"),
         size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
@@ -661,6 +666,19 @@ fn white_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, sampler: &
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
+    // A texture the GPU was never given is not white, it is whatever its memory held — on the A04e that was black, which
+    // turned every material without a texture into a hole. The texel is written, not assumed.
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &[255u8, 255, 255, 255],
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: Some(1) },
+        wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+    );
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("white"),
         layout,
@@ -800,6 +818,21 @@ pub fn cube(height: f32) -> Vec<Vertex> {
 
 /// The stage's positions as the scene's vertices, all in the one unlit colour it is drawn with until it has textures.
 /// The stage's vertices with a shade from the face normals the indices give them.
+/// The index buffer split into runs one bind group can draw: `(material, or `None` for the white texel, first index,
+/// count)`. Neighbouring runs that resolve to the same group are merged, so a stage with no textures at all is one draw —
+/// the cost it had before there were textures — and only real materials split the buffer.
+fn runs(materials: &[u32], textured: impl Fn(u32) -> bool) -> Vec<(Option<u32>, u32, u32)> {
+    let mut runs: Vec<(Option<u32>, u32, u32)> = Vec::new();
+    for (triangle, material) in materials.iter().enumerate() {
+        let key = if textured(*material) { Some(*material) } else { None };
+        match runs.last_mut() {
+            Some((run, _, count)) if *run == key => *count += 3,
+            _ => runs.push((key, triangle as u32 * 3, 3)),
+        }
+    }
+    runs
+}
+
 fn stage_vertices(positions: &[[f32; 3]], uvs: &[[f32; 2]], indices: &[u32], materials: &[u32]) -> Vec<Vertex> {
     // A vertex shared by two materials keeps the first one's tint: surfaces are separate meshes in practice, and a
     // seam is a shade, not a fault.
@@ -1055,6 +1088,23 @@ mod tests {
         let vertices = stage_vertices(&positions, &[[0.0, 0.0]; 3], &[0, 1, 2], &[u32::MAX]);
         assert_eq!(vertices[0].colour, shade([0.0, 1.0, 0.0], u32::MAX), "no texture: the plain tint and its shade");
         assert_ne!(vertices[0].colour, [1.0, 1.0, 1.0], "not white, or the tint would be lost");
+    }
+
+    #[test]
+    fn a_stage_with_no_textures_is_one_draw() {
+        // Nothing loaded: every material resolves to the white texel, so the buffer is one run and the frame costs what
+        // it cost before textures existed.
+        let split = runs(&[4, 9, 12, 4], |_| false);
+        assert_eq!(split, vec![(None, 0, 12)], "{split:?}");
+    }
+
+    #[test]
+    fn only_textured_materials_split_the_draws() {
+        let split = runs(&[1, 2, 1, 2], |material| material == 1);
+        assert_eq!(split, vec![(Some(1), 0, 3), (None, 3, 3), (Some(1), 6, 3), (None, 9, 3)], "{split:?}");
+        // Adjacent runs of one material stay one draw.
+        let merged = runs(&[1, 1, 1], |_| true);
+        assert_eq!(merged, vec![(Some(1), 0, 9)], "{merged:?}");
     }
 
     #[test]

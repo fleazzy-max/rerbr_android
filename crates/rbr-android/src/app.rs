@@ -217,10 +217,10 @@ struct Shell {
     stage_loaded: Option<stage::Loaded>,
     /// The stage camera's distance multiplier (`stage_camera` in `settings.txt`), read at every start.
     stage_camera: f32,
-    /// The stage whose files read (`track-4_E`), and the folder they came from: the texture archive and `.ini` are found
-    /// from these, not from the list's spelling.
+    /// The stage whose files read (`track-4_E`) and the install root it was read under. The texture archive and the
+    /// `.ini` are looked up from these — under `Maps`, matched ignoring case — not from the list's spelling.
     stage_key: Option<String>,
-    stage_maps: Option<std::path::PathBuf>,
+    stage_install: Option<std::path::PathBuf>,
     /// The log a failure points at.
     log: Option<PathBuf>,
     /// A startup failure is said once, not on every resume that retries.
@@ -595,7 +595,7 @@ impl Shell {
                     // reason — a file and a function (`track-4.lbs: not found`, `lbs::parse: …`), not a shrug.
                     if let Some((_, loaded)) = &winner {
                         self.stage_key = Some(loaded.summary.file.clone());
-                        self.stage_maps = Some(folder.to_path_buf());
+                        self.stage_install = Some(folder.to_path_buf());
                     }
                     self.stage_line = match &winner {
                         Some((id, loaded)) => {
@@ -693,6 +693,7 @@ impl Shell {
             let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut scene = render::Scene::new(
                     &gpu.device,
+                    &gpu.queue,
                     gpu.config.format,
                     gpu.config.width,
                     gpu.config.height,
@@ -700,7 +701,7 @@ impl Shell {
                 );
                 if let Some((loaded, view)) = stage {
                     let textures =
-                        stage_textures(self.stage_maps.as_deref(), self.stage_key.as_deref(), &loaded.geometry);
+                        stage_textures(self.stage_install.as_deref(), self.stage_key.as_deref(), &loaded.geometry);
                     match scene.set_stage(&gpu.device, &gpu.queue, &loaded.geometry, &textures, view) {
                         Ok(0) => logging::error(
                             "stage: no drawable triangles or no finite box to frame; the ground and cube stay as the \
@@ -880,18 +881,26 @@ impl Shell {
 ///
 /// Nothing here fails the stage: a missing `.ini`, archive or texture is a log line, and the material keeps its tint.
 fn stage_textures(
-    maps: Option<&std::path::Path>,
+    install: Option<&std::path::Path>,
     key: Option<&str>,
     geometry: &stage::Drawable,
 ) -> crate::textures::Loaded {
-    let (Some(maps), Some(key)) = (maps, key) else {
+    let (Some(install), Some(key)) = (install, key) else {
+        logging::info("textures: no stage key to look up, every material keeps its tint");
         return crate::textures::Loaded::default();
     };
-    let sections = stage_ini(maps, key);
+    // `Maps`, not the install's root: the geometry was read from there, and the `.ini` and the archive sit beside it. The
+    // folder is matched ignoring case, like the stage probe's index.
+    let Some(maps) = stage::maps_dir(install) else {
+        logging::info(&format!("textures: no Maps folder under {}", install.display()));
+        return crate::textures::Loaded::default();
+    };
+    logging::info(&format!("textures: looking in {}", maps.display()));
+    let sections = stage_ini(&maps, key);
     let mut ids = geometry.materials.clone();
     ids.sort_unstable();
     ids.dedup();
-    let loaded = crate::textures::load(maps, key, &sections, &ids);
+    let loaded = crate::textures::load(&maps, key, &sections, &ids);
     logging::info(&loaded.report());
     for line in &loaded.skipped {
         logging::info(&format!("textures: {line}"));

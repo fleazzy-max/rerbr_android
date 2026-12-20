@@ -476,6 +476,20 @@ mod tests {
     }
 
     #[test]
+    fn the_archive_is_found_whatever_its_case() {
+        let maps = std::env::temp_dir().join(format!("rbr-rbz-{}", std::process::id()));
+        std::fs::create_dir_all(&maps).expect("a folder");
+        let path = maps.join("TRACK-4_E_TEXTURES.RBZ");
+        std::fs::write(&path, b"not a zip").expect("a file");
+        assert_eq!(archive_for(&maps, "track-4_E"), Some(path.clone()), "the case does not hide it");
+        // A file that is there but not a zip is a skip with a reason, not a panic.
+        let loaded = load(&maps, "track-4_E", &[], &[1]);
+        assert_eq!(loaded.loaded, 0);
+        assert!(loaded.report().contains("TRACK-4_E_TEXTURES.RBZ"), "{}", loaded.report());
+        std::fs::remove_dir_all(&maps).ok();
+    }
+
+    #[test]
     fn a_missing_archive_is_reported_and_loads_nothing() {
         let install = std::env::temp_dir().join(format!("rbr-textures-{}", std::process::id()));
         std::fs::create_dir_all(&install).expect("a folder");

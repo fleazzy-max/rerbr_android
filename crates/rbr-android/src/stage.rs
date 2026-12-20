@@ -508,6 +508,19 @@ pub fn count(chunks: &[rbr_formats::lbs::Chunk<'_>], bytes: usize) -> Summary {
 ///
 /// Names only. This is how a stage that the lists name but the readers cannot find is diagnosed from the phone,
 /// without the owner copying files off it.
+/// The install's `Maps` folder, matched ignoring case: a phone's copy of the game may spell it `maps`.
+pub fn maps_dir(install: &Path) -> Option<std::path::PathBuf> {
+    let direct = install.join("Maps");
+    if direct.is_dir() {
+        return Some(direct);
+    }
+    std::fs::read_dir(install)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.is_dir() && path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("maps")))
+}
+
 pub fn layout(install: &Path) -> Vec<String> {
     let maps = install.join("Maps");
     let Ok(entries) = std::fs::read_dir(&maps) else {
@@ -770,6 +783,17 @@ mod tests {
             bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
         }
         bytes
+    }
+
+    #[test]
+    fn the_maps_folder_is_found_whatever_its_case() {
+        let install = std::env::temp_dir().join(format!("rbr-maps-{}", std::process::id()));
+        std::fs::create_dir_all(install.join("maps")).expect("a lower-case maps folder");
+        let found = maps_dir(&install).expect("maps");
+        assert!(found.is_dir());
+        assert_eq!(found.file_name().and_then(|name| name.to_str()), Some("maps"));
+        std::fs::remove_dir_all(&install).ok();
+        assert!(maps_dir(&install).is_none(), "no folder, nothing found");
     }
 
     #[test]
