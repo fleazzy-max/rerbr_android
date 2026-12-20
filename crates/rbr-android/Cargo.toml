@@ -17,10 +17,6 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 bytemuck = { version = "1", features = ["derive"] }
 rbr-formats = { path = "../rbr-formats" }
-# The car's own reader: `rbr_render::car::load` assembles the model's parts, wheels and placements, which is one
-# reader of the format rather than a second one here (see `car`).
-rbr-render = { path = "../rbr-render" }
-glam = "0.33"
 # The game's physics, in process: an Android app cannot start the standalone binary as a child.
 rbr-physics = { path = "../rbr-physics" }
 

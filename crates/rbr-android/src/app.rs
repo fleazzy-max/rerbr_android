@@ -737,7 +737,12 @@ impl Shell {
     fn show_car(&mut self) {
         let (Some(loaded), Some(gpu)) = (self.car_loaded.as_ref(), self.gpu.as_mut()) else { return };
         let Some(scene) = gpu.scene.as_mut() else { return };
-        match scene.set_car(&gpu.device, &loaded.geometry, render::identity()) {
+        // The stage's start chunk gives the car its place; its rotation is not read yet, so it faces -z.
+        let model = match self.stage_loaded.as_ref().and_then(|stage| stage.start) {
+            Some(start) => render::pose(start, 0.0),
+            None => render::identity(),
+        };
+        match scene.set_car(&gpu.device, &loaded.geometry, model) {
             Ok(0) => logging::error("car: no drawable triangles; the stage is drawn without it"),
             Ok(triangles) => {
                 self.car_shown = true;

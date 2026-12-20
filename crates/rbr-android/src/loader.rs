@@ -90,7 +90,7 @@ fn run(install: PathBuf, setting: Option<String>, survey: bool, send: &Sender<Re
     // its own line in the log and nothing else.
     if let Some(name) = car_name {
         let started = Instant::now();
-        match crate::car::probe(&install, &name, start.map(|position| (position, 0.0))) {
+        match crate::car::probe(&install, &name) {
             Ok(loaded) => {
                 let car = Car { name: name.clone(), loaded, ms: started.elapsed().as_millis() };
                 if send.send(Ready::Car(Box::new(car))).is_err() {
