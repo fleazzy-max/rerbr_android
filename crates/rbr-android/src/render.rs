@@ -111,9 +111,12 @@ fn sky_buffers(device: &wgpu::Device, far: f32) -> (wgpu::Buffer, wgpu::Buffer) 
 
 pub fn draw_distance(level: quality::Quality) -> f32 {
     match level {
-        quality::Quality::Low => 40.0,
-        quality::Quality::Medium => 70.0,
-        quality::Quality::High => 120.0,
+        // 40 m left the buildings out of the picture on the A04e while the frame stayed at 30 fps, so low starts at
+        // the medium distance: the far plane clips fragments, not submissions, and the cost of the change is what
+        // `submitted` in the fps line now reports.
+        quality::Quality::Low => 100.0,
+        quality::Quality::Medium => 140.0,
+        quality::Quality::High => 240.0,
     }
 }
 
@@ -327,6 +330,9 @@ pub struct Scene {
     /// Why the textured pipeline could not be built, when it could not: the stage is then drawn untextured.
     texture_error: Option<String>,
     depth: wgpu::TextureView,
+    /// The triangles the last `draw` submitted: the number to watch when the draw distance changes, because the far
+    /// plane does not reduce it — only culling would.
+    submitted: std::cell::Cell<u32>,
     /// Where the cube's vertices start in the vertex buffer, in vertices.
     cube_at: u64,
     /// The stage's triangles, when one has been uploaded: the diagnostic ground and cube stay as the fallback.
@@ -606,6 +612,7 @@ impl Scene {
             depth,
             cube_at,
             stage: None,
+            submitted: std::cell::Cell::new(0),
             width,
             height,
             far,
@@ -827,6 +834,7 @@ impl Scene {
         pass.set_index_buffer(self.sky_indices.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..self.sky_count, 0, 0..1);
         pass.set_pipeline(&self.pipeline);
+        let mut submitted = 0;
         // One scene or the other: a stage replaces the test scene rather than standing on top of it.
         match &self.stage {
             Some(stage) => {
@@ -835,10 +843,12 @@ impl Scene {
                 if stage.batches.is_empty() {
                     pass.set_bind_group(1, &self.white, &[]);
                     pass.draw_indexed(0..stage.index_count, 0, 0..1);
+                    submitted += stage.index_count / 3;
                 }
                 for batch in &stage.batches {
                     pass.set_bind_group(1, &batch.group, &[]);
                     pass.draw_indexed(batch.first..batch.first + batch.count, 0, 0..1);
+                    submitted += batch.count / 3;
                 }
             }
             None => {
@@ -846,8 +856,15 @@ impl Scene {
                 pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.set_bind_group(1, &self.white, &[]);
                 pass.draw_indexed(0..self.index_count, 0, 0..1);
+                submitted += self.index_count / 3;
             }
         }
+        self.submitted.set(submitted);
+    }
+
+    /// The triangles the last frame submitted to the GPU.
+    pub fn submitted(&self) -> u32 {
+        self.submitted.get()
     }
 }
 

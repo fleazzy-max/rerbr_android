@@ -59,6 +59,16 @@ fn run(install: PathBuf, setting: Option<String>, survey: bool, send: &Sender<Re
     let parsing = Instant::now();
     let (winner, textured, reports) = crate::stage::prefer_textured(&install, &ids, 8);
     let parse_ms = parsing.elapsed().as_millis();
+    if let Some((id, loaded)) = &winner {
+        let from = loaded.start.or_else(|| loaded.geometry.bounds.map(|bounds| bounds.centre())).unwrap_or([0.0; 3]);
+        if let Some([half, ninety, ninetynine, farthest]) = crate::stage::reach(&loaded.geometry.positions, from) {
+            crate::logging::info(&format!(
+                "stage reach: {id} from ({:.0}, {:.0}, {:.0}): half the vertices within {half:.0} m, 90% within \
+                 {ninety:.0} m, 99% within {ninetynine:.0} m, farthest {farthest:.0} m",
+                from[0], from[1], from[2]
+            ));
+        }
+    }
     let materials = winner.as_ref().map(|(_, loaded)| loaded.geometry.materials.clone()).unwrap_or_default();
     let key = winner.as_ref().map(|(_, loaded)| loaded.summary.file.clone());
     let stage =

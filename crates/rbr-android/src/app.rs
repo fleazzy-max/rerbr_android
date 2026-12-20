@@ -952,10 +952,12 @@ impl Shell {
             // The wait is what the display held the frame back for; the CPU figure is the work this side. A frame that
             // costs 20 ms and waits 13 ms is vsync at 30; a frame that costs 30 ms and waits 3 ms is the GPU.
             logging::info(&format!(
-                "fps: {} frames, cpu {:.1} ms a frame (scene, text and draw recording), present wait {:.1} ms",
+                "fps: {} frames, cpu {:.1} ms a frame (scene, text and draw recording), present wait {:.1} ms, {} \
+                 triangles submitted",
                 frames_cpu,
                 nanos as f64 / f64::from(frames_cpu) / 1e6,
-                if wait_frames > 0 { wait_nanos as f64 / f64::from(wait_frames) / 1e6 } else { 0.0 }
+                if wait_frames > 0 { wait_nanos as f64 / f64::from(wait_frames) / 1e6 } else { 0.0 },
+                self.gpu.as_ref().and_then(|gpu| gpu.scene.as_ref()).map_or(0, |scene| scene.submitted())
             ));
         }
         let mut line = perf::hud_text(fps, ui::memory(&app));

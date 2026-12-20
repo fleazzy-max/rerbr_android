@@ -601,6 +601,25 @@ pub fn choose<T>(
 }
 
 /// [`choose`] over the install: `probe` reads the geometry, `textures::has_pictures` says whether the pictures are there.
+/// How far the stage's vertices are from a point: the 50th, 90th and 99th percentile and the farthest, in metres.
+///
+/// The draw distance is chosen from these numbers. At 40 m the buildings were missing from the picture while the frame
+/// stayed at 30 fps, and whether 100 m brings them back is a question about where the geometry is, not about the GPU.
+pub fn reach(positions: &[[f32; 3]], from: [f32; 3]) -> Option<[f32; 4]> {
+    let mut distances: Vec<f32> = positions
+        .iter()
+        .filter(|p| p.iter().all(|value| value.is_finite()))
+        .map(|p| ((p[0] - from[0]).powi(2) + (p[1] - from[1]).powi(2) + (p[2] - from[2]).powi(2)).sqrt())
+        .collect();
+    if distances.is_empty() {
+        return None;
+    }
+    distances.sort_by(f32::total_cmp);
+    let last = distances.len() - 1;
+    let at = |share: f32| distances[(last as f32 * share).round() as usize];
+    Some([at(0.5), at(0.9), at(0.99), distances[last]])
+}
+
 /// The stage ids in the order they are tried: the `stage =` setting first, then the list, without a duplicate.
 ///
 /// `prefer_textured` stops at the first stage that reads, so the order is the whole choice: the setting has to come
@@ -949,6 +968,20 @@ mod tests {
         assert_eq!(drawn.triangles(), 0);
         assert_eq!(drawn.bounds, None);
         assert_eq!(Loaded::default().view(FRAMING, f32::INFINITY), None, "nothing to look at");
+    }
+
+    #[test]
+    fn the_reach_says_where_the_geometry_is() {
+        let positions = [[1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [3.0, 0.0, 0.0], [4000.0, 0.0, 0.0]];
+        let [p50, p90, p99, farthest] = reach(&positions, [0.0, 0.0, 0.0]).unwrap();
+        assert!(p50 >= 1.0 && p50 <= 3.0, "half the vertices are close: {p50}");
+        assert!(p90 >= p50 && p99 >= p90 && farthest >= p99, "the percentiles only grow");
+        assert_eq!(farthest, 4000.0, "one distant vertex is the farthest");
+        // A vertex that is not finite is left out rather than poisoning the sort; nothing to measure is `None`.
+        let mixed = [[f32::NAN, 0.0, 0.0], [5.0, 0.0, 0.0]];
+        assert_eq!(reach(&mixed, [0.0, 0.0, 0.0]).map(|r| r[3]), Some(5.0));
+        assert_eq!(reach(&[], [0.0, 0.0, 0.0]), None);
+        assert_eq!(reach(&[[f32::INFINITY, 0.0, 0.0]], [0.0, 0.0, 0.0]), None);
     }
 
     #[test]
