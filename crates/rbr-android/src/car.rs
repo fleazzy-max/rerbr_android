@@ -112,6 +112,95 @@ mod tests {
         assert_ne!(hash("Body_1"), hash("Body_2"), "two names tint apart");
     }
 
+    /// A helper node's subtype, the one the format parses as a node (13; the constant itself is private).
+    const SUBTYPE_HELPER: u32 = 13;
+
+    /// The `.sgc` record framing: the banner, then `(12, kind, subtype, 1, length)` and the body.
+    fn file(records: &[(u32, u32, Vec<u8>)]) -> Vec<u8> {
+        let mut out = sgc::BANNER.to_vec();
+        for (kind, subtype, body) in records {
+            for word in [12u32, *kind, *subtype, 1, body.len() as u32] {
+                out.extend_from_slice(&word.to_le_bytes());
+            }
+            out.extend_from_slice(body);
+        }
+        out
+    }
+
+    fn f32s(values: &[f32]) -> Vec<u8> {
+        values.iter().flat_map(|v| v.to_le_bytes()).collect()
+    }
+
+    /// A node's body: name, ids, the transform block and a world matrix that only translates.
+    fn node_body(name: &str, id: i32, parent: i32, translation: [f32; 3]) -> Vec<u8> {
+        let mut b = name.as_bytes().to_vec();
+        b.push(0);
+        b.extend_from_slice(&id.to_le_bytes());
+        b.extend_from_slice(&parent.to_le_bytes());
+        b.extend(f32s(&[1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]));
+        b.extend(f32s(&[
+            1.0,
+            0.0,
+            0.0,
+            translation[0],
+            0.0,
+            1.0,
+            0.0,
+            translation[1],
+            0.0,
+            0.0,
+            1.0,
+            translation[2],
+        ]));
+        b
+    }
+
+    /// A mesh body: three vertices on the x axis, one triangle and one face named `external::carpaint`.
+    fn mesh_body(id: i32, parent: i32, translation: [f32; 3]) -> Vec<u8> {
+        let mut b = node_body("e_test", id, parent, translation);
+        b.extend(f32s(&[-1.0, -1.0, -1.0, 1.0, 1.0, 1.0]));
+        b.extend_from_slice(&3i32.to_le_bytes());
+        b.extend_from_slice(&0x17u32.to_le_bytes());
+        for i in 0..3 {
+            b.extend(f32s(&[i as f32, 0.0, 0.0, 0.0, 0.0, 1.0]));
+        }
+        for i in 0..3 {
+            b.extend(f32s(&[i as f32, 0.5]));
+        }
+        b.extend_from_slice(&[255; 12]);
+        b.extend_from_slice(&1i32.to_le_bytes());
+        for index in [0u16, 1, 2] {
+            b.extend_from_slice(&index.to_le_bytes());
+        }
+        b.extend_from_slice(&1i32.to_le_bytes());
+        b.extend_from_slice(b"external::carpaint\0");
+        for word in [1i32, 0, 3, 0] {
+            b.extend_from_slice(&word.to_le_bytes());
+        }
+        b.extend_from_slice(&1u32.to_le_bytes());
+        b.extend_from_slice(&1i32.to_le_bytes());
+        b.extend_from_slice(&2u32.to_le_bytes());
+        b.extend(f32s(&[0.5]));
+        b
+    }
+
+    #[test]
+    fn a_model_reads_as_positions_under_its_parents_matrices() {
+        let bytes = file(&[
+            (rbr_formats::sgc::KIND_HELPER, SUBTYPE_HELPER, node_body("car", 1, -1, [7.0, 8.0, 9.0])),
+            (rbr_formats::sgc::KIND_GEOMETRY, 1, mesh_body(10, 1, [7.0, 8.0, 9.0])),
+        ]);
+        let elements = sgc::parse(&bytes).expect("a synthetic model parses");
+        let drawable = drawable(&elements);
+        assert_eq!(drawable.positions.len(), 3, "the mesh's three vertices");
+        // The mesh sits under the car node, so its own translation is added to its parent's: (7, 8, 9) twice.
+        assert_eq!(drawable.positions[0], [14.0, 16.0, 18.0]);
+        assert_eq!(drawable.positions[2], [16.0, 16.0, 18.0]);
+        assert_eq!(drawable.uvs[1], [1.0, 0.5], "the first uv comes through");
+        assert_eq!(drawable.triangles(), 1);
+        assert_eq!(drawable.materials, vec![hash("external::carpaint")], "one material for the one face");
+    }
+
     #[test]
     fn a_model_with_no_meshes_is_an_empty_drawable() {
         let drawable = drawable(&[]);
