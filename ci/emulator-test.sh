@@ -125,8 +125,10 @@ if ! grep -q "ReRBR.*present: " logcat.txt; then
 fi
 grep -E "ReRBR.*(present: |fps: )" logcat.txt | tail -4 || true
 
+# The settings file is beside the game folder, not inside it: `paths::settings_file` is
+# Android/media/dev.rerbr.android/settings.txt, and the game folder is its `rbr`.
 printf 'present = immediate\n' > settings.txt
-push settings.txt "$install/settings.txt" || exit 1
+push settings.txt "$(dirname "$install")/settings.txt" || exit 1
 adb shell am force-stop dev.rerbr.android
 sleep 3
 adb logcat -c
