@@ -919,6 +919,9 @@ fn stage_textures(
     for line in crate::textures::describe(&maps) {
         logging::info(&line);
     }
+    for line in crate::textures::survey(&maps, install) {
+        logging::info(&line);
+    }
     let sections = stage_ini(&maps, key);
     let mut ids = geometry.materials.clone();
     ids.sort_unstable();

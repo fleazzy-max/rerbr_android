@@ -399,6 +399,141 @@ pub fn describe(maps: &Path) -> Vec<String> {
     lines
 }
 
+/// One archive's name, entry count and how many of its entries are images.
+#[derive(Clone)]
+pub struct ArchiveInfo {
+    pub name: String,
+    pub entries: usize,
+    pub images: usize,
+}
+
+/// Whether an archive entry names a picture.
+pub fn is_image(entry: &str) -> bool {
+    let lower = entry.to_ascii_lowercase();
+    lower.ends_with(".dds") || lower.ends_with(".tga") || lower.ends_with(".png")
+}
+
+/// Reads an archive's entry count and image count. `None` when it will not open.
+pub fn archive_info(path: &Path) -> Option<ArchiveInfo> {
+    let zip = rbr_formats::rbz::open(path).ok()?;
+    let names: Vec<String> = zip.file_names().filter_map(|name| name.ok()).map(|name| name.into_owned()).collect();
+    Some(ArchiveInfo {
+        name: path.file_name().and_then(|name| name.to_str()).unwrap_or_default().to_owned(),
+        entries: names.len(),
+        images: names.iter().filter(|name| is_image(name)).count(),
+    })
+}
+
+/// The archives in `dir` whose names end with `suffix`, ignoring case.
+pub fn archives_in(dir: &Path, suffix: &str) -> Vec<ArchiveInfo> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut found: Vec<ArchiveInfo> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.to_ascii_lowercase().ends_with(&suffix.to_ascii_lowercase()))
+        })
+        .filter_map(|path| archive_info(&path))
+        .collect();
+    found.sort_by(|a, b| a.name.cmp(&b.name));
+    found
+}
+
+/// A survey of where pictures could be, names and counts only: every stage archive with its image count, the smallest
+/// and largest twenty, whether this stage is an outlier, the other archives of the install, and one archive with pictures
+/// decoded through the loader to prove the loader itself works.
+pub fn survey(maps: &Path, install: &Path) -> Vec<String> {
+    let mut lines = Vec::new();
+    let stages = archives_in(maps, "_textures.rbz");
+    let with_images = stages.iter().filter(|info| info.images > 0).count();
+    let empty = stages.len() - with_images;
+    lines.push(format!(
+        "textures: survey: {} stage archives in Maps, {with_images} hold images, {empty} hold none",
+        stages.len()
+    ));
+    if let Some(ours) = stages.iter().find(|info| info.name.eq_ignore_ascii_case("track-4_E_textures.rbz")) {
+        let rank = stages.iter().filter(|info| info.images > ours.images).count();
+        lines.push(format!(
+            "textures: survey: {} holds {} entries, {} images — {}th largest of {} ({})",
+            ours.name,
+            ours.entries,
+            ours.images,
+            rank + 1,
+            stages.len(),
+            if ours.images == 0 && with_images > 0 {
+                "an outlier: other stages do hold images"
+            } else {
+                "not an outlier"
+            }
+        ));
+    }
+    let mut sorted = stages.clone();
+    sorted.sort_by_key(|info| (info.images, info.entries, info.name.clone()));
+    let show = |lines: &mut Vec<String>, label: &str, slice: &[ArchiveInfo]| {
+        for info in slice {
+            lines.push(format!(
+                "textures: survey: {label} {} — {} entries, {} images",
+                info.name, info.entries, info.images
+            ));
+        }
+    };
+    show(&mut lines, "smallest", &sorted[..sorted.len().min(20)]);
+    if sorted.len() > 20 {
+        let from = sorted.len().saturating_sub(20).max(20);
+        show(&mut lines, "largest", &sorted[from..]);
+    }
+    for (label, dir) in
+        [("root", install.to_path_buf()), ("Textures", install.join("Textures")), ("Data", install.join("Data"))]
+    {
+        let others = archives_in(&dir, ".rbz");
+        let images: usize = others.iter().map(|info| info.images).sum();
+        lines.push(format!(
+            "textures: survey: {label} {}: {} archives, {images} images in all",
+            dir.display(),
+            others.len()
+        ));
+        for info in others.iter().take(20) {
+            lines.push(format!(
+                "textures: survey: {label} {} — {} entries, {} images",
+                info.name, info.entries, info.images
+            ));
+        }
+    }
+    // The loader, on an archive that does hold pictures: the same decode path the stage's materials take.
+    if let Some(best) = stages.iter().filter(|info| info.images > 0).max_by_key(|info| info.images) {
+        let path = maps.join(&best.name);
+        if let Ok(mut zip) = rbr_formats::rbz::open(&path) {
+            let names: Vec<String> = zip
+                .file_names()
+                .filter_map(|name| name.ok())
+                .map(|name| name.into_owned())
+                .filter(|name| is_image(name))
+                .collect();
+            if let Some(entry) = names.first().cloned() {
+                let read = rbr_formats::rbz::by_name(&mut zip, &entry).ok().and_then(|mut file| {
+                    let mut bytes = Vec::new();
+                    std::io::Read::read_to_end(&mut file, &mut bytes).ok().map(|_| bytes)
+                });
+                match read.map(|bytes| decode(&bytes)) {
+                    Some(Ok((width, height, _))) => lines.push(format!(
+                        "textures: proof: {} {} decoded {width}x{height}: the loader works on an archive that has pictures",
+                        best.name, entry
+                    )),
+                    Some(Err(e)) => lines.push(format!("textures: proof: {} {entry}: {e}", best.name)),
+                    None => lines.push(format!("textures: proof: {} {entry} could not be read", best.name)),
+                }
+            }
+        }
+    } else {
+        lines.push("textures: proof: no archive in Maps holds an image, so there is nothing to decode".to_owned());
+    }
+    lines
+}
+
 /// Where the stage's archive is: the first of `maps` that holds `{stage}_textures.rbz`, ignoring case.
 pub fn archive_for(maps: &Path, stage: &str) -> Option<PathBuf> {
     let wanted = format!("{stage}_textures.rbz").to_ascii_lowercase();
@@ -656,6 +791,27 @@ mod tests {
         assert_eq!(loaded.loaded, 1, "{}", loaded.report());
         assert_eq!(loaded.matched, vec!["TRACK-4_E_TEXTURES\\DRY\\Road01.DDS".to_owned()]);
         assert!(loaded.textures.get(&1).is_some_and(|texture| texture.width == 4));
+        std::fs::remove_dir_all(&maps).ok();
+    }
+
+    #[test]
+    fn the_survey_counts_images_and_proves_the_loader_on_an_archive_that_has_them() {
+        let maps = std::env::temp_dir().join(format!("rbr-survey-{}", std::process::id()));
+        std::fs::create_dir_all(&maps).expect("a folder");
+        let full = zip_with(&[
+            ("dry/ROAD01.dds", dxt1_file()),
+            ("dry/GRASS01.dds", dxt1_file()),
+            ("shadow_0.dat", vec![0u8; 4]),
+        ]);
+        std::fs::write(maps.join("track-7_textures.rbz"), &full).expect("an archive");
+        let empty = zip_with(&[("dry/", Vec::new()), ("shadow_0.dat", vec![0u8; 4])]);
+        std::fs::write(maps.join("track-4_E_textures.rbz"), &empty).expect("an archive");
+        let lines = survey(&maps, &maps).join("\n");
+        assert!(lines.contains("2 stage archives in Maps, 1 hold images, 1 hold none"), "{lines}");
+        assert!(lines.contains("track-4_E_textures.rbz holds 2 entries, 0 images"), "{lines}");
+        assert!(lines.contains("an outlier: other stages do hold images"), "{lines}");
+        assert!(lines.contains("track-7_textures.rbz — 3 entries, 2 images"), "{lines}");
+        assert!(lines.contains("decoded 4x4"), "the loader is proven on the archive that has pictures: {lines}");
         std::fs::remove_dir_all(&maps).ok();
     }
 
