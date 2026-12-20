@@ -98,6 +98,11 @@ jobs:
           test -f keystore/debug.jks
           echo "keystore/debug.jks is in the tree, so every APK is signed with the same key and installs over the last one"
 
+      # `rbr-render` reads the car, and its sound side needs ALSA's headers to build on Linux: the same package the
+      # desktop job installs. Without it the crate under test does not compile at all.
+      - name: ALSA, for the renderer's sound dependency
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev
+
       - name: The host tests
         run: |
           set -euo pipefail
