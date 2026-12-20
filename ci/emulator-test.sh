@@ -14,6 +14,25 @@ fi
 # were never there. These are **stubs**, a few bytes each, made here on the runner: no game data is in the repository
 # and none is downloaded. They satisfy the readiness check so the renderer comes up and draws its own test scene.
 install=/sdcard/Android/media/dev.rerbr.android/rbr
+# The emulator's storage daemon can still be coming up when this runs, and a push then fails with "Operation not
+# permitted" — which is how this job failed once after passing. Wait for the media tree, then retry each push.
+tries=0
+while ! adb shell "test -d /sdcard/Android/media" 2>/dev/null; do
+    tries=$((tries + 1))
+    [ "$tries" -gt 30 ] && echo "::error title=No media tree::/sdcard/Android/media never appeared" && exit 1
+    sleep 2
+done
+push() {
+    tries=0
+    while ! adb push "$1" "$2" > /dev/null 2>&1; do
+        tries=$((tries + 1))
+        if [ "$tries" -gt 5 ]; then
+            echo "::error title=Push failed::could not put $1 at $2"
+            return 1
+        fi
+        sleep 2
+    done
+}
 adb shell mkdir -p "$install/Cars" "$install/Maps" || exit 1
 python3 - <<'STUB'
 import zipfile
@@ -26,10 +45,10 @@ open("Cars.ini", "w").write("[Cars]\n")
 open("Tracks.ini", "w").write("[Tracks]\n")
 STUB
 for file in misc.rbz physics.rbz audio.dat; do
-    adb push "$file" "$install/$file" > /dev/null || exit 1
+    push "$file" "$install/$file" || exit 1
 done
-adb push Cars.ini "$install/Cars/Cars.ini" > /dev/null || exit 1
-adb push Tracks.ini "$install/Maps/Tracks.ini" > /dev/null || exit 1
+push Cars.ini "$install/Cars/Cars.ini" || exit 1
+push Tracks.ini "$install/Maps/Tracks.ini" || exit 1
 echo "stub game folder in place"
 
 if ! adb install -r "$apk"; then
