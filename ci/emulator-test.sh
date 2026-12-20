@@ -167,7 +167,11 @@ picked=/sdcard/Games/RBR
 adb shell mkdir -p "$picked/Cars" "$picked/Maps"
 push Cars.ini "$picked/Cars/Cars.ini" || exit 1
 push Tracks.ini "$picked/Maps/Tracks.ini" || exit 1
-adb shell run-as dev.rerbr.android sh -c "echo $picked > files/picked_folder.txt" || exit 1
+# `files/` is the app's own folder; it exists once the app has written something there, so it is made first, and the
+# path is absolute because `run-as` does not promise a working directory.
+adb shell run-as dev.rerbr.android mkdir -p /data/data/dev.rerbr.android/files || exit 1
+adb shell "run-as dev.rerbr.android sh -c 'echo $picked > /data/data/dev.rerbr.android/files/picked_folder.txt'" \
+    || exit 1
 adb shell am force-stop dev.rerbr.android
 sleep 3
 adb logcat -c
