@@ -29,8 +29,16 @@ pub struct Textures {
     pub ms: u128,
 }
 
+/// The car, read from the install and placed at the stage's start.
+pub struct Car {
+    pub name: String,
+    pub loaded: crate::car::Loaded,
+    pub ms: u128,
+}
+
 pub enum Ready {
     Stage(Box<Stage>),
+    Car(Box<Car>),
     Textures(Box<Textures>),
     Failed(String),
 }
@@ -73,8 +81,24 @@ fn run(install: PathBuf, setting: Option<String>, survey: bool, send: &Sender<Re
     let key = winner.as_ref().map(|(_, loaded)| loaded.summary.file.clone());
     let stage =
         Stage { install: install.clone(), lists, winner, textured, reports, lists_ms, parse_ms, tried: ids.len() };
+    let car_name = stage.lists.first_car.clone();
+    let start = stage.winner.as_ref().and_then(|(_, loaded)| loaded.start);
     if send.send(Ready::Stage(Box::new(stage))).is_err() {
         return;
+    }
+    // The car is read after the stage is on its way, so the stage is never behind the model: a car that fails costs
+    // its own line in the log and nothing else.
+    if let Some(name) = car_name {
+        let started = Instant::now();
+        match crate::car::probe(&install, &name, start.map(|position| (position, 0.0))) {
+            Ok(loaded) => {
+                let car = Car { name: name.clone(), loaded, ms: started.elapsed().as_millis() };
+                if send.send(Ready::Car(Box::new(car))).is_err() {
+                    return;
+                }
+            }
+            Err(e) => crate::logging::error(&format!("car: {e}")),
+        }
     }
     let Some(key) = key else { return };
     let install = install.clone();

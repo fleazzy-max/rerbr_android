@@ -106,6 +106,7 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
     ));
     logging::info(&format!("survey: {} (survey = on in settings.txt)", if shell.survey_on { "on" } else { "off" }));
     shell.stage_line = "stage: none".to_owned();
+    shell.car_line = "car: none".to_owned();
     logging::info(&format!(
         "stage camera: framing x{:.2} (stage_camera in settings.txt, {} to {})",
         shell.stage_camera,
@@ -240,6 +241,10 @@ struct Shell {
     loading: Option<std::sync::mpsc::Receiver<crate::loader::Ready>>,
     /// The stage the frame is drawing, so the pictures that follow can be uploaded against the same geometry.
     stage_shown: bool,
+    /// The car's triangles, once one has been read, and the line the overlay says about it.
+    car_loaded: Option<crate::car::Loaded>,
+    car_line: String,
+    car_shown: bool,
     stage_key: Option<String>,
     stage_install: Option<std::path::PathBuf>,
     /// The log a failure points at.
@@ -577,6 +582,7 @@ impl Shell {
                     self.stage_line = format!("stage: {reason}");
                 }
                 crate::loader::Ready::Stage(stage) => self.apply_stage(*stage),
+                crate::loader::Ready::Car(car) => self.apply_car(*car),
                 crate::loader::Ready::Textures(textures) => self.apply_textures(*textures),
             }
         }
@@ -656,6 +662,28 @@ impl Shell {
         }
     }
 
+    /// The car has been read: say what it is, and draw it where the stage put it.
+    fn apply_car(&mut self, car: crate::loader::Car) {
+        let geometry = &car.loaded.geometry;
+        logging::info(&format!(
+            "car: {} - {} meshes, {} triangles, {} ms off the render thread",
+            car.name,
+            car.loaded.meshes,
+            geometry.triangles(),
+            car.ms
+        ));
+        self.car_line = format!(
+            "car: {} - {} triangles",
+            crate::text::plain(&car.name),
+            geometry.triangles()
+        );
+        self.car_loaded = Some(car.loaded);
+        self.car_shown = false;
+        if self.gpu.is_some() {
+            self.show_car();
+        }
+    }
+
     /// The pictures have been read: say how long, and redraw the stage with them.
     fn apply_textures(&mut self, textures: crate::loader::Textures) {
         logging::info(&format!(
@@ -699,6 +727,26 @@ impl Shell {
                 ));
             }
             Err(e) => logging::error(&format!("stage: {e}; the ground and cube stay as the fallback")),
+        }
+        if self.car_loaded.is_some() && !self.car_shown {
+            self.show_car();
+        }
+    }
+
+    /// Uploads the car, once: it stands where the stage's start chunk put it, so its model is the identity.
+    fn show_car(&mut self) {
+        let (Some(loaded), Some(gpu)) = (self.car_loaded.as_ref(), self.gpu.as_mut()) else { return };
+        let Some(scene) = gpu.scene.as_mut() else { return };
+        match scene.set_car(&gpu.device, &loaded.geometry, render::identity()) {
+            Ok(0) => logging::error("car: no drawable triangles; the stage is drawn without it"),
+            Ok(triangles) => {
+                self.car_shown = true;
+                logging::info(&format!(
+                    "car: {triangles} triangles from {} positions drawn at the start pose",
+                    loaded.geometry.positions.len()
+                ));
+            }
+            Err(e) => logging::error(&format!("car: {e}")),
         }
     }
 
@@ -890,11 +938,12 @@ impl Shell {
         self.status_at = Some(now);
         let presented = self.gpu.as_ref().map_or(0, |gpu| gpu.presented);
         let line = format!(
-            "physics {} Hz - {:.1} s\nbody {:.2} m\n{}",
+            "physics {} Hz - {:.1} s\nbody {:.2} m\n{}\n{}",
             sim::HZ,
             self.clock.simulated(),
             self.body.height,
-            self.stage_line
+            self.stage_line,
+            self.car_line
         );
         self.status_line = line.clone();
         logging::info(&format!(

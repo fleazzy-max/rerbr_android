@@ -10,6 +10,8 @@
 //! workspace's desktop builds, tests and clippy runs are untouched.
 
 #[cfg(any(target_os = "android", test))]
+mod car;
+#[cfg(any(target_os = "android", test))]
 mod content;
 #[cfg(any(target_os = "android", test))]
 mod diag;

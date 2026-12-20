@@ -182,6 +182,8 @@ const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
 const SHADER: &str = r"
 struct Camera {
     view_proj: mat4x4<f32>,
+    /// What the pass is drawing: the stage as it is, the car where it has been driven to.
+    model: mat4x4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -205,7 +207,7 @@ struct Out {
 @vertex
 fn vs_main(in: In) -> Out {
     var out: Out;
-    out.clip = camera.view_proj * vec4<f32>(in.position, 1.0);
+    out.clip = camera.view_proj * camera.model * vec4<f32>(in.position, 1.0);
     out.colour = in.colour;
     out.uv = in.uv;
     return out;
@@ -251,6 +253,33 @@ pub fn look_at(eye: [f32; 3], target: [f32; 3], up: [f32; 3]) -> Mat4 {
         [right[2], up[2], -forward[2], 0.0],
         [-dot(right, eye), -dot(up, eye), dot(forward, eye), 1.0],
     ]
+}
+
+/// The car's buffers: one mesh, drawn with its own uniform and the white texel until its pictures are read.
+struct CarMesh {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    index_count: u32,
+}
+
+/// The 128 bytes a camera uniform holds: the view and the model, column-major.
+fn uniforms(view_proj: Mat4, model: Mat4) -> [u8; 128] {
+    let mut bytes = [0u8; 128];
+    for (index, value) in view_proj.iter().chain(model.iter()).flatten().enumerate() {
+        bytes[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes
+}
+
+/// The matrix that changes nothing: what the stage is drawn with, and the car until it moves.
+pub fn identity() -> Mat4 {
+    [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
+}
+
+/// A translation and a yaw about y, for a car's pose in stage space.
+pub fn pose(position: [f32; 3], yaw: f32) -> Mat4 {
+    let (sin, cos) = yaw.sin_cos();
+    [[cos, 0.0, -sin, 0.0], [0.0, 1.0, 0.0, 0.0], [sin, 0.0, cos, 0.0], [position[0], position[1], position[2], 1.0]]
 }
 
 /// `a * b`, column-major: the result applies `b` first.
@@ -323,6 +352,9 @@ pub struct Scene {
     index_count: u32,
     camera: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
+    /// The car's own camera uniform: the same view with the car's pose in `model`.
+    car_camera: wgpu::Buffer,
+    car_group: wgpu::BindGroup,
     material_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     /// A white 1×1 texture: a material with no texture keeps its vertex tint, and so do the cube, the ground and the text.
@@ -337,6 +369,10 @@ pub struct Scene {
     cube_at: u64,
     /// The stage's triangles, when one has been uploaded: the diagnostic ground and cube stay as the fallback.
     stage: Option<StageMesh>,
+    /// The car's triangles, in its own model space, and where it is.
+    car: Option<CarMesh>,
+    /// Where the car stands: its model matrix, written into the car's uniform every frame.
+    car_model: std::cell::Cell<Mat4>,
     width: u32,
     height: u32,
     far: f32,
@@ -360,7 +396,7 @@ impl Scene {
         });
         let camera = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("camera"),
-            size: 64,
+            size: 128,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -381,6 +417,18 @@ impl Scene {
             label: Some("camera"),
             layout: &bind_layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: camera.as_entire_binding() }],
+        });
+        // The car is the one mesh that moves, so it gets its own copy of the same uniform: `frame` puts its pose in it.
+        let car_camera = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("car camera"),
+            size: 128,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let car_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("car camera"),
+            layout: &bind_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: car_camera.as_entire_binding() }],
         });
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("material"),
@@ -612,6 +660,10 @@ impl Scene {
             depth,
             cube_at,
             stage: None,
+            car: None,
+            car_model: std::cell::Cell::new(identity()),
+            car_camera,
+            car_group,
             submitted: std::cell::Cell::new(0),
             width,
             height,
@@ -790,11 +842,9 @@ impl Scene {
         let projection = perspective(60f32.to_radians(), aspect, near, far);
         let view = look_at(eye, target, [0.0, 1.0, 0.0]);
         let view_proj = multiply(projection, view);
-        let mut bytes = [0u8; 64];
-        for (index, value) in view_proj.iter().flatten().enumerate() {
-            bytes[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
-        }
-        queue.write_buffer(&self.camera, 0, &bytes);
+        queue.write_buffer(&self.camera, 0, &uniforms(view_proj, identity()));
+        // The car's geometry is stage space, so its model moves it from where it was placed to where it is now.
+        queue.write_buffer(&self.car_camera, 0, &uniforms(view_proj, self.car_model.get()));
         // The cube is the fallback scene: with a stage drawn it is neither seen nor worth updating.
         if self.stage.is_none() {
             let moved = cube(cube_height);
@@ -859,7 +909,61 @@ impl Scene {
                 submitted += self.index_count / 3;
             }
         }
+        // The car last, over the stage, with its own uniform: the only mesh that moves.
+        if let Some(car) = &self.car {
+            pass.set_bind_group(0, &self.car_group, &[]);
+            pass.set_bind_group(1, &self.white, &[]);
+            pass.set_vertex_buffer(0, car.vertices.slice(..));
+            pass.set_index_buffer(car.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..car.index_count, 0, 0..1);
+            submitted += car.index_count / 3;
+        }
         self.submitted.set(submitted);
+    }
+
+    /// Uploads the car: its triangles as loaded (stage space), and the pose it stands at.
+    pub fn set_car(
+        &mut self,
+        device: &wgpu::Device,
+        geometry: &stage::Drawable,
+        model: Mat4,
+    ) -> Result<usize, String> {
+        use wgpu::util::DeviceExt;
+        let triangles = geometry.triangles();
+        if triangles == 0 || geometry.positions.is_empty() {
+            return Ok(0);
+        }
+        let vertices = stage_vertices(&geometry.positions, &geometry.uvs, &geometry.indices, &geometry.materials);
+        let indices = &geometry.indices[..triangles * 3];
+        let vertex_bytes = (vertices.len() * std::mem::size_of::<Vertex>()) as u64;
+        let index_bytes = (indices.len() * std::mem::size_of::<u32>()) as u64;
+        let limit = device.limits().max_buffer_size;
+        if vertex_bytes > limit || index_bytes > limit {
+            return Err(format!("the car's {vertex_bytes} bytes of vertices are over this GPU's {limit}-byte buffer"));
+        }
+        let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("car vertices"),
+            contents: bytemuck::cast_slice(&vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("car indices"),
+            contents: bytemuck::cast_slice(indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        self.car = Some(CarMesh { vertices, indices: index_buffer, index_count: (triangles * 3) as u32 });
+        self.car_model.set(model);
+        Ok(triangles)
+    }
+
+    /// Moves the car: the model matrix its vertices are drawn with, written on the next frame.
+    pub fn place_car(&self, model: Mat4) {
+        self.car_model.set(model);
+    }
+
+    /// The car's triangles, when one has been uploaded.
+    pub fn car_triangles(&self) -> u32 {
+        self.car.as_ref().map_or(0, |car| car.index_count / 3)
     }
 
     /// The triangles the last frame submitted to the GPU.
