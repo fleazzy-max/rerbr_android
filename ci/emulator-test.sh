@@ -101,3 +101,26 @@ if ! grep -qE "scene:|physics:" logcat.txt; then
 fi
 
 echo "no crash, and the game is running"
+
+# The present mode has to be shown to work without a phone in hand: the first run logs the mode it chose and the modes
+# the surface offers, the second asks for immediate and must log that it got it.
+if ! grep -q "present: " logcat.txt; then
+    echo "::error title=No present line::the app did not log its present mode"
+    exit 1
+fi
+grep -E "present: |fps: " logcat.txt | tail -4 || true
+
+printf 'present = immediate\n' > settings.txt
+push settings.txt "$install/settings.txt" || exit 1
+adb shell am force-stop dev.rerbr.android
+adb logcat -c
+adb shell am start -W -n dev.rerbr.android/.StartActivity
+sleep 12
+adb logcat -d > logcat-immediate.txt
+if ! grep -q "present: Immediate" logcat-immediate.txt; then
+    echo "::error title=Immediate not taken::present = immediate did not reach the surface"
+    grep -E "present: " logcat-immediate.txt | tail -4 || echo "(no present line at all)"
+    exit 1
+fi
+echo "present = immediate was taken"
+grep -E "present: |fps: " logcat-immediate.txt | tail -6 || true

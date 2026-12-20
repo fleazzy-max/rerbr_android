@@ -229,6 +229,7 @@ jobs:
           name: emulator-logcat
           path: |
             logcat.txt
+            logcat-immediate.txt
             screen.png
             ui.xml
           if-no-files-found: warn

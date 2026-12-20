@@ -63,7 +63,7 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
     if let Some(file) = files.shared.as_ref().or(files.private.as_ref()) {
         crash::install(file);
     }
-    logging::info(&format!("rbr-android {} starting", env!("CARGO_PKG_VERSION")));
+    logging::info(&format!("rbr-android {} ({}) starting", env!("CARGO_PKG_VERSION"), env!("RBR_COMMIT")));
     match (&files.shared, &files.private) {
         (Some(shared), Some(private)) => {
             logging::info(&format!("log: {} (copy: {})", shared.display(), private.display()))
@@ -230,6 +230,8 @@ struct Shell {
     /// whether a slow frame is this side or the GPU's.
     status_shown: std::cell::RefCell<Option<String>>,
     frame_cpu: std::cell::Cell<(u128, u32)>,
+    /// Nanoseconds spent waiting for the display in `get_current_texture`, and the frames they were spent over.
+    present_wait: std::cell::Cell<(u128, u32)>,
     /// The stage `settings.txt` names, and whether the archive survey was asked for: neither runs unless asked.
     stage_setting: Option<String>,
     survey_on: bool,
@@ -383,12 +385,36 @@ impl Shell {
         ));
         let size = window.inner_size();
         let (width, height) = fit(size, chosen, max_dimension);
+        // A steady 30 fps on a 60 Hz screen is what `Fifo` gives a frame that takes between 16.7 and 33.3 ms, so the
+        // mode has to be visible and changeable to tell a vsync step from a cap. The default is unchanged.
+        let asked = self.settings_text().as_deref().and_then(settings::present);
+        let wanted = match asked {
+            Some(settings::Present::Mailbox) => wgpu::PresentMode::Mailbox,
+            Some(settings::Present::Immediate) => wgpu::PresentMode::Immediate,
+            Some(settings::Present::Fifo) | None => wgpu::PresentMode::Fifo,
+        };
+        let present_mode = if capabilities.present_modes.contains(&wanted) {
+            wanted
+        } else {
+            logging::info(&format!("present: {wanted:?} is not offered, using Fifo"));
+            wgpu::PresentMode::Fifo
+        };
+        logging::info(&format!(
+            "present: {present_mode:?} of {:?} offered by the surface ({} asked for)",
+            capabilities.present_modes,
+            match asked {
+                Some(settings::Present::Mailbox) => "mailbox",
+                Some(settings::Present::Immediate) => "immediate",
+                Some(settings::Present::Fifo) => "fifo",
+                None => "nothing, so fifo",
+            }
+        ));
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
             width,
             height,
-            present_mode: wgpu::PresentMode::Fifo,
+            present_mode,
             alpha_mode: capabilities.alpha_modes[0],
             view_formats: vec![],
             color_space: wgpu::SurfaceColorSpace::Auto,
@@ -748,6 +774,9 @@ impl Shell {
             gpu.frames.record(now, now.saturating_duration_since(last));
         }
         gpu.last_frame = Some(now);
+        // `get_current_texture` is where wgpu blocks waiting for the display in a vsynced mode: the wait is the
+        // difference between the frame the GPU takes and the frame rate the screen allows.
+        let waited = Instant::now();
         let frame = match gpu.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(texture) | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
             other => {
@@ -755,6 +784,10 @@ impl Shell {
                 return;
             }
         };
+        self.present_wait.set({
+            let (nanos, frames) = self.present_wait.get();
+            (nanos + waited.elapsed().as_nanos(), frames + 1)
+        });
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("scene") });
         if gpu.scene.is_none() && !gpu.scene_failed {
@@ -934,11 +967,15 @@ impl Shell {
         let frames = presented.saturating_sub(last_presented);
         let fps = frames as f32 / elapsed.as_secs_f32();
         let (nanos, frames_cpu) = self.frame_cpu.replace((0, 0));
+        let (wait_nanos, wait_frames) = self.present_wait.replace((0, 0));
         if frames_cpu > 0 {
+            // The wait is what the display held the frame back for; the CPU figure is the work this side. A frame that
+            // costs 20 ms and waits 13 ms is vsync at 30; a frame that costs 30 ms and waits 3 ms is the GPU.
             logging::info(&format!(
-                "fps: {} frames, cpu {:.1} ms a frame (scene, text and draw recording)",
+                "fps: {} frames, cpu {:.1} ms a frame (scene, text and draw recording), present wait {:.1} ms",
                 frames_cpu,
-                nanos as f64 / f64::from(frames_cpu) / 1e6
+                nanos as f64 / f64::from(frames_cpu) / 1e6,
+                if wait_frames > 0 { wait_nanos as f64 / f64::from(wait_frames) / 1e6 } else { 0.0 }
             ));
         }
         let mut line = perf::hud_text(fps, ui::memory(&app));

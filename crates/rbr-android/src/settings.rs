@@ -13,6 +13,7 @@ pub const TEMPLATE: &str = "\
 # game = /storage/emulated/0/Games/Richard Burns Rally    the folder holding Cars/ and Maps/
 # stage_camera = 1.0  how far behind the stage start the eye sits: 0.25 close, 4 far, 1 is six metres
 # crash_test = 1      raises SIGSEGV two seconds after the first frame, to check the crash log
+# present = fifo      fifo (vsync), mailbox or immediate; the last two are for measuring, not for playing
 ";
 
 /// The value of `key`, with the spaces around both sides of the `=` removed.
@@ -56,6 +57,28 @@ pub fn stage(text: &str) -> Option<String> {
 /// opens 88 archives and nothing slow may run before the first frame.
 pub fn survey(text: &str) -> bool {
     value(text, "survey").is_some_and(|value| value.trim().eq_ignore_ascii_case("on"))
+}
+
+/// The present mode `present = …` asks for: `fifo` (the default and what every build so far used), `mailbox` or
+/// `immediate`.
+///
+/// A steady 30 fps on a 60 Hz screen is what fifo gives a frame that takes between 16.7 and 33.3 ms, so the mode has
+/// to be changeable from the phone to find out which it is. The default stays fifo: an uncapped mode is an experiment,
+/// not a decision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Present {
+    Fifo,
+    Mailbox,
+    Immediate,
+}
+
+pub fn present(text: &str) -> Option<Present> {
+    match value(text, "present")?.to_ascii_lowercase().as_str() {
+        "fifo" | "vsync" => Some(Present::Fifo),
+        "mailbox" => Some(Present::Mailbox),
+        "immediate" | "none" => Some(Present::Immediate),
+        _ => None,
+    }
 }
 
 /// `text` with `key` set to `value`: its line replaced, or the line added at the end.
@@ -161,5 +184,16 @@ mod tests {
         assert_eq!(stage("stage = track-24_O").as_deref(), Some("track-24_O"));
         assert_eq!(stage("hud = on"), None);
         assert_eq!(stage("stage =   "), None);
+    }
+
+    #[test]
+    fn the_present_mode_is_fifo_unless_the_file_asks_otherwise() {
+        assert_eq!(present(""), None);
+        assert_eq!(present("present = fifo"), Some(Present::Fifo));
+        assert_eq!(present("present = vsync"), Some(Present::Fifo));
+        assert_eq!(present("present = MAILBOX"), Some(Present::Mailbox));
+        assert_eq!(present("present = immediate"), Some(Present::Immediate));
+        assert_eq!(present("present = none"), Some(Present::Immediate));
+        assert_eq!(present("present = nonsense"), None, "an unknown word is the default, not a crash");
     }
 }
