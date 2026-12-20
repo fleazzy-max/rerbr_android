@@ -916,6 +916,9 @@ fn stage_textures(
         return crate::textures::Loaded::default();
     };
     logging::info(&format!("textures: looking in {}", maps.display()));
+    for line in crate::textures::describe(&maps) {
+        logging::info(&line);
+    }
     let sections = stage_ini(&maps, key);
     let mut ids = geometry.materials.clone();
     ids.sort_unstable();

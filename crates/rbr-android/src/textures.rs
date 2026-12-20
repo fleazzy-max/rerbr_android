@@ -340,6 +340,65 @@ fn normal(name: &str) -> String {
     name.replace('/', "\\").to_ascii_lowercase()
 }
 
+/// The loose file a request names, under `maps`: `track-4_E_textures\dry\ROAD01.dds` is
+/// `<maps>/track-4_E_textures/dry/ROAD01.dds`, each part matched ignoring case.
+///
+/// The retail stages keep their pictures this way — the `*_textures.rbz` beside them holds only the shadow and the folder
+/// structure — so an archive miss is not a missing texture until the folder has been tried.
+pub fn loose(maps: &Path, request: &str) -> Option<std::path::PathBuf> {
+    let mut path = maps.to_path_buf();
+    for part in request.split(['\\', '/']).filter(|part| !part.is_empty()) {
+        let entries = std::fs::read_dir(&path).ok()?;
+        let found = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|candidate| candidate.file_name().is_some_and(|name| name.eq_ignore_ascii_case(part)))?;
+        path = found;
+    }
+    path.is_file().then_some(path)
+}
+
+/// What the install holds that could carry textures, as log lines: the `*_textures` folders with their file counts, and
+/// the archives with their entry counts. Names and counts only.
+pub fn describe(maps: &Path) -> Vec<String> {
+    let mut lines = Vec::new();
+    let Ok(entries) = std::fs::read_dir(maps) else {
+        return vec![format!("textures: {} is not readable", maps.display())];
+    };
+    let mut folders = Vec::new();
+    let mut archives = Vec::new();
+    for path in entries.flatten().map(|entry| entry.path()) {
+        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default().to_ascii_lowercase();
+        if path.is_dir() {
+            if name.ends_with("_textures") || name == "textures" {
+                folders.push((name, path));
+            }
+        } else if name.ends_with(".rbz") {
+            archives.push((name, path));
+        }
+    }
+    for (name, path) in &folders {
+        let mut count = 0;
+        let mut stack = vec![path.clone()];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else {
+                    count += 1;
+                }
+            }
+        }
+        lines.push(format!("textures: folder {name}: {count} files"));
+    }
+    for (name, path) in &archives {
+        let count = rbr_formats::rbz::open(path).map_or_else(|_| "unreadable".to_owned(), |zip| zip.len().to_string());
+        lines.push(format!("textures: archive {name}: {count} entries"));
+    }
+    lines
+}
+
 /// Where the stage's archive is: the first of `maps` that holds `{stage}_textures.rbz`, ignoring case.
 pub fn archive_for(maps: &Path, stage: &str) -> Option<PathBuf> {
     let wanted = format!("{stage}_textures.rbz").to_ascii_lowercase();
@@ -386,32 +445,46 @@ pub fn load(maps: &Path, stage: &str, sections: &[rbr_formats::ini::Section], id
         if loaded.asked.is_empty() {
             loaded.asked = wanted.iter().take(6).cloned().collect();
         }
-        let Some(entry) = wanted.iter().find_map(|candidate| index.get(&normal(candidate)).cloned()) else {
-            loaded.skipped.push(format!(
-                "texture {id} ({name}): no entry among {} tried, e.g. {}",
-                wanted.len(),
-                wanted[0]
-            ));
-            continue;
+        // The archive first, then the loose folder the retail stages use.
+        let found = wanted.iter().find_map(|candidate| index.get(&normal(candidate)).cloned());
+        let (bytes, where_from) = match found {
+            Some(entry) => {
+                let Ok(mut file) = rbr_formats::rbz::by_name(&mut zip, &entry) else {
+                    loaded.skipped.push(format!("texture {id} ({name}): {entry} could not be read"));
+                    continue;
+                };
+                let mut bytes = Vec::new();
+                if std::io::Read::read_to_end(&mut file, &mut bytes).is_err() {
+                    loaded.skipped.push(format!("texture {id} ({name}): {entry} could not be read to its end"));
+                    continue;
+                }
+                (bytes, entry)
+            }
+            None => {
+                let Some(path) = wanted.iter().find_map(|candidate| loose(maps, candidate)) else {
+                    loaded.skipped.push(format!(
+                        "texture {id} ({name}): no archive entry and no file among {} tried, e.g. {}",
+                        wanted.len(),
+                        wanted[0]
+                    ));
+                    continue;
+                };
+                match std::fs::read(&path) {
+                    Ok(bytes) => (bytes, path.display().to_string()),
+                    Err(e) => {
+                        loaded.skipped.push(format!("texture {id} ({name}): {}: {e}", path.display()));
+                        continue;
+                    }
+                }
+            }
         };
-        // The entry is read inside the loop: a `ZipFile` borrows the archive, so it cannot outlive the iteration.
-        let Ok(mut file) = rbr_formats::rbz::by_name(&mut zip, &entry) else {
-            loaded.skipped.push(format!("texture {id} ({name}): {entry} could not be read"));
-            continue;
-        };
-        let mut bytes = Vec::new();
-        if std::io::Read::read_to_end(&mut file, &mut bytes).is_err() {
-            loaded.skipped.push(format!("texture {id} ({name}): {entry} could not be read to its end"));
-            continue;
-        }
-        loaded.matched.push(entry.clone());
-        let path = entry;
+        loaded.matched.push(where_from.clone());
         match decode(&bytes) {
             Ok((width, height, pixels)) => {
                 let (width, height, pixels) = downscale(width, height, pixels);
                 textures.insert(id, Texture { width, height, levels: mips(width, height, pixels) });
             }
-            Err(e) => loaded.skipped.push(format!("texture {id} ({path}): {e}")),
+            Err(e) => loaded.skipped.push(format!("texture {id} ({where_from}): {e}")),
         }
     }
     let mut skipped = loaded.skipped;
@@ -583,6 +656,31 @@ mod tests {
         assert_eq!(loaded.loaded, 1, "{}", loaded.report());
         assert_eq!(loaded.matched, vec!["TRACK-4_E_TEXTURES\\DRY\\Road01.DDS".to_owned()]);
         assert!(loaded.textures.get(&1).is_some_and(|texture| texture.width == 4));
+        std::fs::remove_dir_all(&maps).ok();
+    }
+
+    #[test]
+    fn a_loose_folder_is_read_when_the_archive_holds_no_picture() {
+        // The retail layout, as this install has it: the `_textures.rbz` carries the folder names and the shadow, and the
+        // pictures are loose files beside it.
+        let maps = std::env::temp_dir().join(format!("rbr-loose-{}", std::process::id()));
+        let folder = maps.join("TRACK-4_E_Textures").join("DRY");
+        std::fs::create_dir_all(&folder).expect("the loose folder");
+        std::fs::write(folder.join("Road01.DDS"), dxt1_file()).expect("a loose texture");
+        let archive = zip_with(&[("dry/", Vec::new()), ("shadow_0.dat", vec![0u8; 4])]);
+        std::fs::write(maps.join("track-4_E_textures.rbz"), &archive).expect("the archive");
+        let section = rbr_formats::ini::Section {
+            name: "TextureInfo".to_owned(),
+            entries: vec![("Texture1".to_owned(), "ROAD01.tga".to_owned())],
+        };
+        let loaded = load(&maps, "track-4_E", &[section], &[1]);
+        assert_eq!(loaded.loaded, 1, "{}", loaded.report());
+        assert_eq!(loaded.matched.len(), 1);
+        assert!(loaded.matched[0].ends_with("Road01.DDS"), "{}", loaded.matched[0]);
+        assert!(loaded.textures.get(&1).is_some_and(|texture| texture.width == 4));
+        // The path is resolved through mixed case on every part.
+        assert!(loose(&maps, "track-4_e_textures\\dry\\road01.dds").is_some());
+        assert!(loose(&maps, "track-4_e_textures\\wet\\road01.dds").is_none(), "no wet folder here");
         std::fs::remove_dir_all(&maps).ok();
     }
 
