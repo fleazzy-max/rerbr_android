@@ -31,6 +31,7 @@ mod sim;
 mod stage;
 #[cfg(any(target_os = "android", test))]
 mod text;
+mod textures;
 #[cfg(any(target_os = "android", test))]
 mod touch;
 #[cfg(target_os = "android")]

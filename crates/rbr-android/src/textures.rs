@@ -1,0 +1,488 @@
+//! The stage's textures, for the phone: the `*_textures.rbz` archive, DDS decoded to RGBA8, downscaled to a side the
+//! GPU can hold, mipmapped, and counted against a byte budget.
+//!
+//! Nothing here draws. A texture that cannot be read is `None`, and the caller falls back to the material's tint, so one
+//! bad file never takes the stage with it.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+/// The largest side a texture is uploaded at, in texels.
+pub const MAX_SIDE: u32 = 4096;
+/// The most RGBA8 the stage's textures may take, mip levels included. The A04e shares its memory with everything else.
+pub const BUDGET: usize = 128 * 1024 * 1024;
+
+/// One texture, decoded, with its mip chain: level 0 is `width` × `height`, each level half of the one before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Texture {
+    pub width: u32,
+    pub height: u32,
+    pub levels: Vec<Vec<u8>>,
+}
+
+impl Texture {
+    /// The bytes all the levels take.
+    pub fn bytes(&self) -> usize {
+        self.levels.iter().map(Vec::len).sum()
+    }
+
+    /// The side the upload uses.
+    pub fn side(&self) -> u32 {
+        self.width.max(self.height)
+    }
+}
+
+/// What a load found: the textures by material id, and a line for the log about each one that was left out.
+#[derive(Debug, Default)]
+pub struct Loaded {
+    pub textures: HashMap<u32, Texture>,
+    pub loaded: usize,
+    pub skipped: Vec<String>,
+    pub bytes: usize,
+}
+
+impl Loaded {
+    /// A log line: what loaded, what did not and why, and the memory the textures take.
+    pub fn report(&self) -> String {
+        format!(
+            "textures: {} loaded, {} skipped, {} MiB (budget {} MiB){}",
+            self.loaded,
+            self.skipped.len(),
+            self.bytes / (1024 * 1024),
+            BUDGET / (1024 * 1024),
+            if self.skipped.is_empty() { String::new() } else { format!(": {}", self.skipped.join("; ")) }
+        )
+    }
+}
+
+/// The archive entry a `[TextureInfo]` file name names: `track-4_E_textures\dry\road.dds`.
+///
+/// `file_name` is what the stage's `.ini` holds (`road.tga` in retail, `road.dds` in some conversions); the archive keeps
+/// DDS, so the extension is replaced. `weather` is the folder: `dry` first, then `damp`, then `wet`.
+pub fn archive_path(stage: &str, weather: &str, file_name: &str) -> String {
+    let stem = file_name.rsplit(['\\', '/']).next().unwrap_or(file_name);
+    let stem = stem.rsplit_once('.').map_or(stem, |(stem, _)| stem);
+    format!("{stage}_textures\\{weather}\\{stem}.dds")
+}
+
+/// The texture file names a stage's `.ini` gives, by `TextureInfo` index.
+pub fn texture_names(sections: &[rbr_formats::ini::Section]) -> HashMap<u32, String> {
+    let Some(info) = sections.iter().find(|section| section.name.eq_ignore_ascii_case("TextureInfo")) else {
+        return HashMap::new();
+    };
+    info.entries
+        .iter()
+        .filter_map(|(key, value)| {
+            let index = key.strip_prefix("Texture")?.parse().ok()?;
+            Some((index, value.clone()))
+        })
+        .collect()
+}
+
+/// A DDS file as RGBA8, or why it was not read.
+///
+/// `rbr_formats::dds` reads the header and the levels; the block-compressed levels retail uses are expanded here, because
+/// the phone uploads RGBA8 and not BC textures (Adreno's BC support is not something to bet the stage on).
+pub fn decode(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    use rbr_formats::dds::Format;
+    let dds = rbr_formats::dds::parse(bytes).map_err(|e| format!("dds: {e}"))?;
+    let (width, height) = (dds.width, dds.height);
+    let level = dds.levels().into_iter().next().ok_or("dds: no level")?;
+    let pixels = match dds.format {
+        Format::Rgba8 => rbr_formats::dds::to_rgba8(bytes).ok_or("dds: rgba8 not decoded")?,
+        Format::Dxt1 => blocks(level.data, width, height, 8, |block, out| dxt_colour(block, out, false)),
+        Format::Dxt3 => blocks(level.data, width, height, 16, |block, out| {
+            dxt_alpha_explicit(&block[0..8], out);
+            dxt_colour(&block[8..16], out, true);
+        }),
+        Format::Dxt5 => blocks(level.data, width, height, 16, |block, out| {
+            dxt_alpha_interpolated(&block[0..8], out);
+            dxt_colour(&block[8..16], out, true);
+        }),
+        Format::Bc7 => return Err("dds: bc7 not decoded".to_owned()),
+    };
+    let expected = width as usize * height as usize * 4;
+    if pixels.len() != expected {
+        return Err(format!("dds: {} bytes for {width}x{height}", pixels.len()));
+    }
+    Ok((width, height, pixels))
+}
+
+/// `bytes` as RGBA8 texels, four a block edge, each block written by `block`.
+fn blocks(bytes: &[u8], width: u32, height: u32, block_len: usize, block: impl Fn(&[u8], &mut [u8])) -> Vec<u8> {
+    let (w, h) = (width as usize, height as usize);
+    let mut out = vec![0u8; w * h * 4];
+    for by in 0..h.div_ceil(4) {
+        for bx in 0..w.div_ceil(4) {
+            let at = (by * w.div_ceil(4) + bx) * block_len;
+            let Some(block_bytes) = bytes.get(at..at + block_len) else { continue };
+            let mut texels = [0u8; 64];
+            block(block_bytes, &mut texels);
+            for y in 0..4 {
+                for x in 0..4 {
+                    let (px, py) = (bx * 4 + x, by * 4 + y);
+                    if px >= w || py >= h {
+                        continue;
+                    }
+                    let source = (y * 4 + x) * 4;
+                    let target = (py * w + px) * 4;
+                    out[target..target + 4].copy_from_slice(&texels[source..source + 4]);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// An RGB565 colour as RGBA8.
+fn rgb565(value: u16) -> [u8; 3] {
+    let r = (value >> 11) & 0x1F;
+    let g = (value >> 5) & 0x3F;
+    let b = value & 0x1F;
+    [((r * 255 + 15) / 31) as u8, ((g * 255 + 31) / 63) as u8, ((b * 255 + 15) / 31) as u8]
+}
+
+/// A DXT1 colour block: two 565 colours and 16 two-bit indices, four colours when `c0 > c1` and three plus transparent
+/// black otherwise; `opaque` forces the four-colour form, as DXT3 and DXT5 do.
+fn dxt_colour(block: &[u8], out: &mut [u8], opaque: bool) {
+    let c0 = u16::from_le_bytes([block[0], block[1]]);
+    let c1 = u16::from_le_bytes([block[2], block[3]]);
+    let (a, b) = (rgb565(c0), rgb565(c1));
+    let mix = |x: [u8; 3], y: [u8; 3], wx: u32, wy: u32, total: u32| -> [u8; 3] {
+        std::array::from_fn(|i| ((u32::from(x[i]) * wx + u32::from(y[i]) * wy) / total) as u8)
+    };
+    let four = opaque || c0 > c1;
+    let palette: [[u8; 4]; 4] = if four {
+        [
+            [a[0], a[1], a[2], 255],
+            [b[0], b[1], b[2], 255],
+            {
+                let c = mix(a, b, 2, 1, 3);
+                [c[0], c[1], c[2], 255]
+            },
+            {
+                let c = mix(a, b, 1, 2, 3);
+                [c[0], c[1], c[2], 255]
+            },
+        ]
+    } else {
+        [
+            [a[0], a[1], a[2], 255],
+            [b[0], b[1], b[2], 255],
+            {
+                let c = mix(a, b, 1, 1, 2);
+                [c[0], c[1], c[2], 255]
+            },
+            [0, 0, 0, 0],
+        ]
+    };
+    let indices = u32::from_le_bytes([block[4], block[5], block[6], block[7]]);
+    for texel in 0..16 {
+        let which = ((indices >> (2 * texel)) & 3) as usize;
+        out[texel * 4..texel * 4 + 4].copy_from_slice(&palette[which]);
+    }
+}
+
+/// A DXT3 alpha block: four bits a texel, straight.
+fn dxt_alpha_explicit(block: &[u8], out: &mut [u8]) {
+    for texel in 0..16 {
+        let byte = block[texel / 2];
+        let nibble = if texel % 2 == 0 { byte & 0x0F } else { byte >> 4 };
+        out[texel * 4 + 3] = nibble * 17;
+    }
+}
+
+/// A DXT5 alpha block: two endpoints and 16 three-bit indices.
+fn dxt_alpha_interpolated(block: &[u8], out: &mut [u8]) {
+    let (a0, a1) = (block[0], block[1]);
+    let mut palette = [0u8; 8];
+    palette[0] = a0;
+    palette[1] = a1;
+    if a0 > a1 {
+        for i in 1..7 {
+            palette[i + 1] = ((u32::from(a0) * (7 - i as u32) + u32::from(a1) * i as u32) / 7) as u8;
+        }
+    } else {
+        for i in 1..5 {
+            palette[i + 1] = ((u32::from(a0) * (5 - i as u32) + u32::from(a1) * i as u32) / 5) as u8;
+        }
+        palette[6] = 0;
+        palette[7] = 255;
+    }
+    let mut bits = 0u64;
+    for (i, byte) in block[2..8].iter().enumerate() {
+        bits |= u64::from(*byte) << (8 * i);
+    }
+    for texel in 0..16 {
+        let which = ((bits >> (3 * texel)) & 7) as usize;
+        out[texel * 4 + 3] = palette[which];
+    }
+}
+
+/// `pixels` halved until neither side is past [`MAX_SIDE`], by averaging each 2×2 block.
+pub fn downscale(mut width: u32, mut height: u32, mut pixels: Vec<u8>) -> (u32, u32, Vec<u8>) {
+    while width.max(height) > MAX_SIDE {
+        let (w, h) = ((width / 2).max(1), (height / 2).max(1));
+        let mut out = Vec::with_capacity(w as usize * h as usize * 4);
+        for y in 0..h {
+            for x in 0..w {
+                let mut sum = [0u32; 4];
+                for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                    let (sx, sy) = ((2 * x + dx).min(width - 1), (2 * y + dy).min(height - 1));
+                    let at = (sy as usize * width as usize + sx as usize) * 4;
+                    for channel in 0..4 {
+                        sum[channel] += u32::from(pixels[at + channel]);
+                    }
+                }
+                for channel in 0..4 {
+                    out.push((sum[channel] / 4) as u8);
+                }
+            }
+        }
+        (width, height, pixels) = (w, h, out);
+    }
+    (width, height, pixels)
+}
+
+/// The mip chain of `pixels`, each level half the one before down to 1×1.
+pub fn mips(width: u32, height: u32, pixels: Vec<u8>) -> Vec<Vec<u8>> {
+    let mut levels = vec![pixels];
+    let (mut width, mut height) = (width, height);
+    while width > 1 || height > 1 {
+        let (w, h) = ((width / 2).max(1), (height / 2).max(1));
+        let last = levels.last().expect("a level");
+        let mut out = Vec::with_capacity(w as usize * h as usize * 4);
+        for y in 0..h {
+            for x in 0..w {
+                let mut sum = [0u32; 4];
+                for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                    let (sx, sy) = ((2 * x + dx).min(width - 1), (2 * y + dy).min(height - 1));
+                    let at = (sy as usize * width as usize + sx as usize) * 4;
+                    for channel in 0..4 {
+                        sum[channel] += u32::from(last[at + channel]);
+                    }
+                }
+                for channel in 0..4 {
+                    out.push((sum[channel] / 4) as u8);
+                }
+            }
+        }
+        levels.push(out);
+        (width, height) = (w, h);
+    }
+    levels
+}
+
+/// The textures, shrunk until their bytes fit [`BUDGET`]: the largest is halved and re-mipped, again and again. The
+/// smallest kept side is 16 texels; a texture that would go below that is dropped and reported instead.
+pub fn fit_budget(mut textures: HashMap<u32, Texture>, skipped: &mut Vec<String>) -> HashMap<u32, Texture> {
+    loop {
+        let bytes: usize = textures.values().map(Texture::bytes).sum();
+        if bytes <= BUDGET {
+            return textures;
+        }
+        let Some((&id, largest)) = textures.iter().max_by_key(|(_, texture)| texture.side()) else {
+            return textures;
+        };
+        if largest.side() <= 16 {
+            textures.remove(&id);
+            skipped.push(format!("texture {id}: dropped to stay inside the budget"));
+            continue;
+        }
+        let level0 = largest.levels.first().cloned().unwrap_or_default();
+        let (width, height, pixels) = halve(largest.width, largest.height, level0);
+        let texture = Texture { width, height, levels: mips(width, height, pixels) };
+        textures.insert(id, texture);
+    }
+}
+
+/// One halving of `pixels` (a 2×2 average), the same filter [`mips`] uses.
+fn halve(width: u32, height: u32, pixels: Vec<u8>) -> (u32, u32, Vec<u8>) {
+    let (w, h) = ((width / 2).max(1), (height / 2).max(1));
+    let mut out = Vec::with_capacity(w as usize * h as usize * 4);
+    for y in 0..h {
+        for x in 0..w {
+            let mut sum = [0u32; 4];
+            for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                let (sx, sy) = ((2 * x + dx).min(width - 1), (2 * y + dy).min(height - 1));
+                let at = (sy as usize * width as usize + sx as usize) * 4;
+                for channel in 0..4 {
+                    sum[channel] += u32::from(pixels[at + channel]);
+                }
+            }
+            for channel in 0..4 {
+                out.push((sum[channel] / 4) as u8);
+            }
+        }
+    }
+    (w, h, out)
+}
+
+/// Where the stage's archive is: the first of `maps` that holds `{stage}_textures.rbz`, ignoring case.
+pub fn archive_for(maps: &Path, stage: &str) -> Option<PathBuf> {
+    let wanted = format!("{stage}_textures.rbz").to_ascii_lowercase();
+    std::fs::read_dir(maps).ok()?.flatten().map(|entry| entry.path()).find(|path| {
+        path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.to_ascii_lowercase() == wanted)
+    })
+}
+
+/// Loads the textures of the materials `ids` name: the archive entry, the DDS decode, the downscale, the mips.
+///
+/// Every failure is a line in [`Loaded::skipped`] and a `None` for that material, never an error for the stage.
+pub fn load(maps: &Path, stage: &str, sections: &[rbr_formats::ini::Section], ids: &[u32]) -> Loaded {
+    let mut loaded = Loaded::default();
+    let names = texture_names(sections);
+    let Some(archive) = archive_for(maps, stage) else {
+        loaded.skipped.push(format!("{stage}_textures.rbz: not in {}", maps.display()));
+        return loaded;
+    };
+    let mut zip = match rbr_formats::rbz::open(&archive) {
+        Ok(zip) => zip,
+        Err(e) => {
+            loaded.skipped.push(format!("{}: {e}", archive.display()));
+            return loaded;
+        }
+    };
+    let mut textures = HashMap::new();
+    for &id in ids {
+        if textures.contains_key(&id) {
+            continue;
+        }
+        let Some(name) = names.get(&id) else {
+            loaded.skipped.push(format!("texture {id}: no TextureInfo entry"));
+            continue;
+        };
+        // The entry is read inside the loop: a `ZipFile` borrows the archive, so it cannot outlive the iteration.
+        let mut entry = None;
+        for weather in ["dry", "damp", "wet"] {
+            let path = archive_path(stage, weather, name);
+            let Ok(mut file) = rbr_formats::rbz::by_name(&mut zip, &path.replace('\\', "/")) else { continue };
+            let mut bytes = Vec::new();
+            if std::io::Read::read_to_end(&mut file, &mut bytes).is_ok() {
+                entry = Some((path, bytes));
+                break;
+            }
+        }
+        let Some((path, file)) = entry else {
+            loaded.skipped.push(format!("texture {id} ({name}): no archive entry"));
+            continue;
+        };
+        match decode(&file) {
+            Ok((width, height, pixels)) => {
+                let (width, height, pixels) = downscale(width, height, pixels);
+                textures.insert(id, Texture { width, height, levels: mips(width, height, pixels) });
+            }
+            Err(e) => loaded.skipped.push(format!("texture {id} ({path}): {e}")),
+        }
+    }
+    let mut skipped = loaded.skipped;
+    let textures = fit_budget(textures, &mut skipped);
+    loaded.bytes = textures.values().map(Texture::bytes).sum();
+    loaded.loaded = textures.len();
+    loaded.skipped = skipped;
+    loaded.textures = textures;
+    loaded
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A DXT1 4×4 block: two colours and no transparency, all texels the same mid grey.
+    fn dxt1_grey(value: u8) -> Vec<u8> {
+        // The same value in all three channels of RGB565: 5 bits red, 6 green, 5 blue.
+        let five = (u16::from(value) * 31 / 255) << 11;
+        let six = (u16::from(value) * 63 / 255) << 5;
+        let colour = five | six | (u16::from(value) * 31 / 255);
+        let mut block = Vec::new();
+        block.extend_from_slice(&colour.to_le_bytes());
+        block.extend_from_slice(&0u16.to_le_bytes());
+        block.extend_from_slice(&0u32.to_le_bytes());
+        block
+    }
+
+    fn dds_dxt1(width: u32, height: u32, texels: &[u8]) -> Vec<u8> {
+        let mut file = Vec::new();
+        file.extend_from_slice(b"DDS ");
+        let mut header = vec![0u8; 124];
+        header[0..4].copy_from_slice(&124u32.to_le_bytes());
+        header[8..12].copy_from_slice(&height.to_le_bytes());
+        header[12..16].copy_from_slice(&width.to_le_bytes());
+        // Pixel format: 32 bytes at offset 72 of the header, FourCC DXT1.
+        header[72..76].copy_from_slice(&32u32.to_le_bytes());
+        header[76..80].copy_from_slice(&4u32.to_le_bytes());
+        header[80..84].copy_from_slice(b"DXT1");
+        file.extend_from_slice(&header);
+        file.extend_from_slice(texels);
+        file
+    }
+
+    #[test]
+    fn a_dxt1_file_decodes_to_its_texels() {
+        let file = dds_dxt1(4, 4, &dxt1_grey(128));
+        let (width, height, pixels) = decode(&file).expect("a 4x4 DXT1 file");
+        assert_eq!((width, height), (4, 4));
+        assert_eq!(pixels.len(), 4 * 4 * 4);
+        // RGB565 quantises: 128 lands within a step of itself, and the block is opaque.
+        assert!(pixels[0..3].iter().all(|channel| (123..=133).contains(channel)), "{:?}", &pixels[0..4]);
+        assert_eq!(pixels[3], 255, "the block's alpha");
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_dds_says_so() {
+        assert!(decode(b"not a dds").is_err());
+    }
+
+    #[test]
+    fn the_mip_chain_halves_to_one_texel() {
+        let pixels = vec![200u8; 8 * 8 * 4];
+        let levels = mips(8, 8, pixels);
+        assert_eq!(levels.len(), 4, "8, 4, 2, 1");
+        assert_eq!(levels[0].len(), 8 * 8 * 4);
+        assert_eq!(levels[3].len(), 4);
+        assert_eq!(levels[2][0], 200, "an even image keeps its value");
+    }
+
+    #[test]
+    fn a_texture_over_the_side_limit_is_halved_until_it_fits() {
+        let side = MAX_SIDE + 1;
+        let pixels = vec![0u8; side as usize * 4 * 4];
+        let (width, height, _) = downscale(side, 4, pixels);
+        assert!(width <= MAX_SIDE && height >= 1, "{width}x{height}");
+    }
+
+    #[test]
+    fn the_budget_halves_the_largest_until_it_fits() {
+        // One texture that cannot fit the budget at 4096², and a small one that can.
+        // 8192² is 256 MiB, twice the budget: it has to come down to 4096² (64 MiB) to fit.
+        let big = Texture { width: 8192, height: 8192, levels: vec![vec![1u8; 8192 * 8192 * 4]] };
+        let small = Texture { width: 4, height: 4, levels: vec![vec![2u8; 4 * 4 * 4]] };
+        let mut textures = HashMap::new();
+        textures.insert(1, big);
+        textures.insert(2, small);
+        let mut skipped = Vec::new();
+        let fitted = fit_budget(textures, &mut skipped);
+        let bytes: usize = fitted.values().map(Texture::bytes).sum();
+        assert!(bytes <= BUDGET, "{bytes} over the budget");
+        assert!(fitted.contains_key(&2), "the small one is untouched");
+        assert_eq!(fitted.get(&1).map(Texture::side), Some(4096), "the big one was halved once");
+        assert!(skipped.is_empty(), "halving was enough: {skipped:?}");
+    }
+
+    #[test]
+    fn the_archive_path_follows_the_stages_own_naming() {
+        assert_eq!(archive_path("track-4_E", "dry", "road.tga"), "track-4_E_textures\\dry\\road.dds");
+        assert_eq!(archive_path("track-4_E", "wet", "a\\b\\road.dds"), "track-4_E_textures\\wet\\road.dds");
+    }
+
+    #[test]
+    fn a_missing_archive_is_reported_and_loads_nothing() {
+        let install = std::env::temp_dir().join(format!("rbr-textures-{}", std::process::id()));
+        std::fs::create_dir_all(&install).expect("a folder");
+        let loaded = load(&install, "track-4_E", &[], &[1, 2]);
+        assert_eq!(loaded.loaded, 0);
+        assert!(loaded.textures.is_empty());
+        assert!(loaded.report().contains("not in"), "{}", loaded.report());
+        std::fs::remove_dir_all(&install).ok();
+    }
+}
