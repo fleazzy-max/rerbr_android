@@ -163,6 +163,9 @@ grep -E "ReRBR.*present: " logcat-immediate.txt | tail -2
 # app's own folder; the native side reads it on the next resume, checks it, and remembers it in settings.txt. That is
 # what is exercised here, with a folder outside the app's own, in a place a file manager can reach — the same route the
 # owner's phone takes, minus the tap on the system chooser, which no test can drive.
+# A folder outside the app's own needs the all-files access the picker asks for; on a phone that is a system dialog,
+# here it is the appop behind it.
+adb shell appops set dev.rerbr.android MANAGE_EXTERNAL_STORAGE allow || true
 picked=/sdcard/Games/RBR
 adb shell mkdir -p "$picked/Cars" "$picked/Maps"
 push Cars.ini "$picked/Cars/Cars.ini" || exit 1
@@ -186,7 +189,7 @@ picked_seen=no
 for _ in $(seq 1 20); do
     sleep 3
     adb logcat -d > logcat-picked.txt
-    if grep -q "ReRBR.*game lists: " logcat-picked.txt; then
+    if grep -qE "ReRBR.*game lists: [0-9]+ cars, [0-9]+ stages" logcat-picked.txt; then
         picked_seen=yes
         break
     fi
@@ -199,6 +202,11 @@ fi
 grep -E "ReRBR.*(picker: |settings: game|game lists: )" logcat-picked.txt | tail -6 || true
 if ! grep -q "ReRBR.*picker: $picked" logcat-picked.txt; then
     echo "::error title=Pick not read::picked_folder.txt was not taken as the game folder"
+    exit 1
+fi
+if ! grep -qE "ReRBR.*game lists: [0-9]+ cars, [0-9]+ stages" logcat-picked.txt; then
+    echo "::error title=Pick not readable::the folder was named but its lists were not read"
+    grep -E "ReRBR.*(game lists|game files)" logcat-picked.txt | tail -4
     exit 1
 fi
 if ! grep -q "ReRBR.*settings: game = $picked" logcat-picked.txt; then
