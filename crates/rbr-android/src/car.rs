@@ -186,16 +186,19 @@ mod tests {
 
     #[test]
     fn a_model_reads_as_positions_under_its_parents_matrices() {
+        // The car's root (whose own matrix is the origin and contributes nothing), a part under it, and the mesh
+        // under the part: the mesh's vertices land under both of its ancestors' matrices.
         let bytes = file(&[
             (rbr_formats::sgc::KIND_HELPER, SUBTYPE_HELPER, node_body("car", 1, -1, [7.0, 8.0, 9.0])),
-            (rbr_formats::sgc::KIND_GEOMETRY, 1, mesh_body(10, 1, [7.0, 8.0, 9.0])),
+            (rbr_formats::sgc::KIND_HELPER, SUBTYPE_HELPER, node_body("wheel_lf", 2, 1, [3.0, 0.0, 0.0])),
+            (rbr_formats::sgc::KIND_GEOMETRY, 1, mesh_body(10, 2, [1.0, 0.0, 0.0])),
         ]);
         let elements = sgc::parse(&bytes).expect("a synthetic model parses");
         let drawable = drawable(&elements);
         assert_eq!(drawable.positions.len(), 3, "the mesh's three vertices");
-        // The mesh sits under the car node, so its own translation is added to its parent's: (7, 8, 9) twice.
-        assert_eq!(drawable.positions[0], [14.0, 16.0, 18.0]);
-        assert_eq!(drawable.positions[2], [16.0, 16.0, 18.0]);
+        // (3, 0, 0) from the part and (1, 0, 0) from the mesh: the root's (7, 8, 9) is the car's origin, not an offset.
+        assert_eq!(drawable.positions[0], [4.0, 0.0, 0.0]);
+        assert_eq!(drawable.positions[2], [6.0, 0.0, 0.0]);
         assert_eq!(drawable.uvs[1], [1.0, 0.5], "the first uv comes through");
         assert_eq!(drawable.triangles(), 1);
         assert_eq!(drawable.materials, vec![hash("external::carpaint")], "one material for the one face");
