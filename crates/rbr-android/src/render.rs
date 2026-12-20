@@ -65,9 +65,11 @@ pub(crate) fn dome(radius: f32, segments: usize, rings: usize) -> (Vec<Vertex>, 
 /// The dome sits just inside the far plane, so it is never clipped by it.
 const SKY_RADIUS: f32 = 0.9;
 const SKY_SEGMENTS: usize = 24;
-const SKY_RINGS: usize = 10;
-/// How far below the horizon the dome reaches, as a fraction of a right angle: 0.25 is 22.5 degrees down.
-const SKY_BELOW_HORIZON: f32 = 0.25;
+const SKY_RINGS: usize = 16;
+/// How far below the horizon the dome reaches, as a fraction of a right angle: 1.0 is the nadir. A dome that stops
+/// short leaves the clear colour visible in the gap between its rim and the edge of the ground, which is what the
+/// emulator's screenshot showed both at 0 and at 0.25; a full sphere cannot leave a gap at all.
+const SKY_BELOW_HORIZON: f32 = 1.0;
 
 #[cfg(target_os = "android")]
 fn sky_buffers(device: &wgpu::Device, far: f32) -> (wgpu::Buffer, wgpu::Buffer) {
