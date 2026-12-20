@@ -44,6 +44,8 @@ mod bridge;
 #[cfg(target_os = "android")]
 mod crash;
 #[cfg(target_os = "android")]
+mod loader;
+#[cfg(target_os = "android")]
 mod logging;
 
 #[cfg(target_os = "android")]

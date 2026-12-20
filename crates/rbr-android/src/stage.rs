@@ -601,6 +601,19 @@ pub fn choose<T>(
 }
 
 /// [`choose`] over the install: `probe` reads the geometry, `textures::has_pictures` says whether the pictures are there.
+/// The stage ids in the order they are tried: the `stage =` setting first, then the list, without a duplicate.
+///
+/// `prefer_textured` stops at the first stage that reads, so the order is the whole choice: the setting has to come
+/// first or it would only ever be tried after the list's own first stages.
+pub fn order_ids(ids: &[String], setting: Option<&str>) -> Vec<String> {
+    let mut ordered = ids.to_vec();
+    if let Some(chosen) = setting {
+        ordered.retain(|id| !id.eq_ignore_ascii_case(chosen));
+        ordered.insert(0, chosen.to_owned());
+    }
+    ordered
+}
+
 pub fn prefer_textured(install: &Path, ids: &[String], limit: usize) -> (Option<(String, Loaded)>, bool, Vec<String>) {
     let maps = install.join("Maps");
     choose(ids, limit, |id| {
@@ -936,6 +949,17 @@ mod tests {
         assert_eq!(drawn.triangles(), 0);
         assert_eq!(drawn.bounds, None);
         assert_eq!(Loaded::default().view(FRAMING, f32::INFINITY), None, "nothing to look at");
+    }
+
+    #[test]
+    fn the_stage_setting_is_tried_first_and_only_once() {
+        let ids = vec!["track-4".to_owned(), "track-10".to_owned(), "track-24".to_owned()];
+        assert_eq!(order_ids(&ids, None), ids, "without a setting the list stands");
+        assert_eq!(order_ids(&ids, Some("track-24")), vec!["track-24", "track-4", "track-10"]);
+        // The install spells stages as it likes, so the match ignores case and the duplicate is dropped.
+        assert_eq!(order_ids(&ids, Some("TRACK-10")), vec!["TRACK-10", "track-4", "track-24"]);
+        assert_eq!(order_ids(&ids, Some("track-99")), vec!["track-99", "track-4", "track-10", "track-24"]);
+        assert!(order_ids(&[], Some("track-1")).len() == 1, "a setting alone is still tried");
     }
 
     #[test]

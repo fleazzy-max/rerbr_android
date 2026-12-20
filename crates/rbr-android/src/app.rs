@@ -236,7 +236,10 @@ struct Shell {
     stage_setting: Option<String>,
     survey_on: bool,
     /// Textures are loaded once, after the first frame, so a slow read can never leave the screen blank.
-    textures_done: bool,
+    /// What the loader thread has sent and the frame has not yet applied. `None` until the game folder is known.
+    loading: Option<std::sync::mpsc::Receiver<crate::loader::Ready>>,
+    /// The stage the frame is drawing, so the pictures that follow can be uploaded against the same geometry.
+    stage_shown: bool,
     stage_key: Option<String>,
     stage_install: Option<std::path::PathBuf>,
     /// The log a failure points at.
@@ -533,7 +536,7 @@ impl Shell {
         self.content = Some(content);
         if report.ready() {
             logging::info(&format!("game files: {} — {}", folder.display(), report.line()));
-            self.read_lists(&folder);
+            self.start_loading(&folder);
             return;
         }
         logging::error(&format!("game files: {} — {}", folder.display(), report.line()));
@@ -548,127 +551,154 @@ impl Shell {
         }
     }
 
-    /// Reads the car and stage lists, once: they are the content the menu will offer, and reading them proves the
-    /// phone can parse the game's own files — not just that the files are there.
-    fn read_lists(&mut self, folder: &std::path::Path) {
-        if self.lists.is_some() {
+    /// Starts the loader: the car and stage lists, the stage parse and the pictures are read on its own thread, so the
+    /// first frame is drawn at once and the stage swaps in when it is ready.
+    fn start_loading(&mut self, folder: &std::path::Path) {
+        if self.loading.is_some() || self.lists.is_some() {
             return;
         }
-        match game::lists(folder) {
-            Ok(lists) => {
-                logging::info(&format!(
-                    "game lists: {} (first car: {}, first stage: {})",
-                    lists.line(),
-                    lists.first_car.as_deref().unwrap_or("none"),
-                    lists.first_stage.as_deref().unwrap_or("none")
-                ));
-                self.lists = Some(lists);
-                // Step one of loading a stage: name it. The geometry is read in the next build, so a wrong name is
-                // seen on the phone before any of it is drawn.
-                if let Some(stage) = self.lists.as_ref().and_then(|lists| lists.first_stage.clone()) {
-                    // The name a player reads, as plain text: the install's spelling (`Maps\track-4`) is for the
-                    // readers, and its backslash drew as a missing glyph on the phone.
-                    let shown = self
-                        .lists
-                        .as_ref()
-                        .and_then(|lists| lists.stage_display())
-                        .unwrap_or_else(|| rbr_formats::stage_files::name(&stage).to_owned());
-                    let shown = crate::text::plain(&shown);
-                    // What is actually in the install, by name: this is how a stage the lists name and the readers
-                    // cannot find is diagnosed from the phone.
-                    for line in crate::stage::layout(folder) {
-                        logging::info(&line);
-                    }
-                    // The first stage is not always one whose files are there, so the list is tried in order and every
-                    // attempt is logged. The one that reads is kept for the scene to draw.
-                    let mut ids = self.lists.as_ref().map(|lists| lists.stage_ids.clone()).unwrap_or_default();
-                    // `stage = track-24_O` goes first, whatever the list says.
-                    if let Some(chosen) = &self.stage_setting {
-                        ids.retain(|id| !id.eq_ignore_ascii_case(chosen));
-                        ids.insert(0, chosen.clone());
-                    }
-                    let parsing = std::time::Instant::now();
-                    let (winner, textured, reports) = crate::stage::prefer_textured(folder, &ids, 8);
-                    logging::info(&format!("stage parse: {} ms", parsing.elapsed().as_millis()));
-                    logging::info(&format!(
-                        "stage: chose {} ({})",
-                        winner.as_ref().map_or("none", |(id, _)| id.as_str()),
-                        if textured { "pictures found" } else { "no pictures, drawn tinted" }
-                    ));
-                    for report in &reports {
-                        logging::info(&format!("stage try: {report}"));
-                    }
-                    match &winner {
-                        Some((id, loaded)) => {
-                            let summary = &loaded.summary;
-                            logging::info(&format!(
-                                "stage readable: {id} - {} bytes, {} meshes, {} vertices, {} triangles",
-                                summary.bytes, summary.meshes, summary.vertices, summary.triangles
-                            ));
-                            let geometry = &loaded.geometry;
-                            logging::info(&format!(
-                                "stage geometry: {} positions, {} triangles, {} materials, {} dropped{}, non-finite {}",
-                                geometry.positions.len(),
-                                geometry.triangles(),
-                                geometry.distinct_materials(),
-                                geometry.dropped,
-                                if geometry.truncated { " (cut short)" } else { "" },
-                                geometry.non_finite
-                            ));
-                            match geometry.bounds {
-                                Some(bounds) => {
-                                    let (min, max, centre, size) =
-                                        (bounds.min, bounds.max, bounds.centre(), bounds.size());
-                                    logging::info(&format!(
-                                        "stage aabb: min ({:.1}, {:.1}, {:.1}) max ({:.1}, {:.1}, {:.1}) centre \
-                                         ({:.1}, {:.1}, {:.1}) size ({:.1}, {:.1}, {:.1}) radius {:.1}",
-                                        min[0],
-                                        min[1],
-                                        min[2],
-                                        max[0],
-                                        max[1],
-                                        max[2],
-                                        centre[0],
-                                        centre[1],
-                                        centre[2],
-                                        size[0],
-                                        size[1],
-                                        size[2],
-                                        bounds.radius()
-                                    ));
-                                }
-                                None => logging::error("stage aabb: no finite vertex to frame"),
-                            }
-                            if let Some(start) = loaded.start {
-                                logging::info(&format!("stage start: {:.1} {:.1} {:.1}", start[0], start[1], start[2]));
-                            }
-                        }
-                        None => logging::error("stage: none of the first stages in the list could be read"),
-                    }
-                    // The line names the stage that read, and its counts. When none did, it names the first stage's
-                    // reason — a file and a function (`track-4.lbs: not found`, `lbs::parse: …`), not a shrug.
-                    if let Some((_, loaded)) = &winner {
-                        self.stage_key = Some(loaded.summary.file.clone());
-                        self.stage_install = Some(folder.to_path_buf());
-                    }
-                    self.stage_line = match &winner {
-                        Some((id, loaded)) => {
-                            let summary = &loaded.summary;
-                            // The real file the geometry came from (`track-4_E`), not the map the list names.
-                            logging::info(&format!("stage: {id} read from {}.lbs", summary.file));
-                            format!("stage: {} - {}", crate::text::plain(&summary.file), summary.counts())
-                        }
-                        None => {
-                            let first = reports.first().cloned().unwrap_or_else(|| "no stage in the list".to_owned());
-                            let reason = first.split_once(": ").map_or(first.as_str(), |(_, reason)| reason);
-                            format!("stage: {shown} - {reason}")
-                        }
-                    };
-                    logging::info(&format!("stage line: {}", self.stage_line));
-                    self.stage_loaded = winner.map(|(_, loaded)| loaded);
+        logging::info(&format!("loading: reading {} off the render thread", folder.display()));
+        self.stage_line = "stage: loading...".to_owned();
+        logging::info(&format!("stage line: {}", self.stage_line));
+        self.loading = Some(crate::loader::spawn(folder.to_path_buf(), self.stage_setting.clone(), self.survey_on));
+    }
+
+    /// Applies whatever the loader has finished since the last frame. Called once a frame, before the scene is built.
+    fn poll_loading(&mut self) {
+        let Some(receiver) = &self.loading else { return };
+        let mut ready = Vec::new();
+        while let Ok(message) = receiver.try_recv() {
+            ready.push(message);
+        }
+        for message in ready {
+            match message {
+                crate::loader::Ready::Failed(reason) => {
+                    logging::error(&format!("{reason}"));
+                    self.stage_line = format!("stage: {reason}");
                 }
+                crate::loader::Ready::Stage(stage) => self.apply_stage(*stage),
+                crate::loader::Ready::Textures(textures) => self.apply_textures(*textures),
             }
-            Err(e) => logging::error(&format!("game lists: {e}")),
+        }
+    }
+
+    /// The stage has been parsed: say so, keep it, and draw it if the scene already exists.
+    fn apply_stage(&mut self, stage: crate::loader::Stage) {
+        logging::info(&format!("game lists: {}", stage.lists.line()));
+        logging::info(&format!(
+            "loading: {} ms for the lists, {} ms for the stage, off the render thread",
+            stage.lists_ms, stage.parse_ms
+        ));
+        logging::info(&format!(
+            "stage: chose {} ({})",
+            stage.winner.as_ref().map_or("none", |(id, _)| id.as_str()),
+            if stage.textured { "pictures found" } else { "no pictures, drawn tinted" }
+        ));
+        for report in &stage.reports {
+            logging::info(&format!("stage try: {report}"));
+        }
+        if let Some((id, loaded)) = &stage.winner {
+            let summary = &loaded.summary;
+            logging::info(&format!(
+                "stage readable: {id} - {} bytes, {} meshes, {} vertices, {} triangles",
+                summary.bytes, summary.meshes, summary.vertices, summary.triangles
+            ));
+            let geometry = &loaded.geometry;
+            logging::info(&format!(
+                "stage geometry: {} positions, {} triangles, {} materials, {} dropped{}, non-finite {}",
+                geometry.positions.len(),
+                geometry.triangles(),
+                geometry.distinct_materials(),
+                geometry.dropped,
+                if geometry.truncated { " (cut short)" } else { "" },
+                geometry.non_finite
+            ));
+            if let Some(bounds) = geometry.bounds {
+                let (min, max, centre, size) = (bounds.min, bounds.max, bounds.centre(), bounds.size());
+                logging::info(&format!(
+                    "stage aabb: min ({:.1}, {:.1}, {:.1}) max ({:.1}, {:.1}, {:.1}) centre ({:.1}, {:.1}, \
+                     {:.1}) size ({:.1}, {:.1}, {:.1}) radius {:.1}",
+                    min[0],
+                    min[1],
+                    min[2],
+                    max[0],
+                    max[1],
+                    max[2],
+                    centre[0],
+                    centre[1],
+                    centre[2],
+                    size[0],
+                    size[1],
+                    size[2],
+                    bounds.radius()
+                ));
+            }
+            if let Some(start) = loaded.start {
+                logging::info(&format!("stage start: {:.1} {:.1} {:.1}", start[0], start[1], start[2]));
+            }
+            self.stage_key = Some(loaded.summary.file.clone());
+            self.stage_install = Some(stage.install.clone());
+            self.stage_line = format!("stage: {} - {}", crate::text::plain(&summary.file), summary.counts());
+            logging::info(&format!("stage line: {}", self.stage_line));
+            self.stage_loaded = Some(stage.winner.map(|(_, loaded)| loaded).unwrap_or_default());
+            self.stage_shown = false;
+        } else {
+            logging::error("stage: none of the first stages in the list could be read");
+            self.stage_line = stage
+                .reports
+                .first()
+                .map_or_else(|| "stage: none in the list".to_owned(), |first| format!("stage: {first}"));
+            self.stage_loaded = None;
+        }
+        self.lists = Some(stage.lists);
+        if self.gpu.is_some() {
+            self.show_stage(&crate::textures::Loaded::default());
+        }
+    }
+
+    /// The pictures have been read: say how long, and redraw the stage with them.
+    fn apply_textures(&mut self, textures: crate::loader::Textures) {
+        logging::info(&format!(
+            "textures: {} ms to read {} of {} textures",
+            textures.ms, textures.loaded.loaded, textures.materials
+        ));
+        logging::info(&textures.loaded.report());
+        for line in &textures.loaded.skipped {
+            logging::info(&format!("textures: {line}"));
+        }
+        self.stage_line =
+            format!("{} - {} of {} textures", self.stage_line, textures.loaded.loaded, textures.materials);
+        logging::info(&format!("stage line: {}", self.stage_line));
+        if self.gpu.is_some() {
+            self.show_stage(&textures.loaded);
+        }
+    }
+
+    /// Uploads the stage, or the stage's pictures, to the scene that is already on the screen.
+    fn show_stage(&mut self, textures: &crate::textures::Loaded) {
+        let (Some(loaded), Some(gpu)) = (self.stage_loaded.as_ref(), self.gpu.as_mut()) else { return };
+        let Some(scene) = gpu.scene.as_mut() else { return };
+        let far_limit = render::draw_distance(gpu.quality);
+        let Some(view) = loaded.view(self.stage_camera, far_limit) else { return };
+        match scene.set_stage(&gpu.device, &gpu.queue, &loaded.geometry, textures, view) {
+            Ok(0) => logging::error("stage: no drawable triangles or no finite box to frame; the ground and cube stay"),
+            Ok(triangles) => {
+                self.stage_shown = true;
+                logging::info(&format!(
+                    "stage: {triangles} triangles from {} positions, eye ({:.1}, {:.1}, {:.1}) -> target ({:.1}, \
+                     {:.1}, {:.1}), near {:.1} m, far {:.1} m",
+                    loaded.geometry.positions.len(),
+                    view.eye[0],
+                    view.eye[1],
+                    view.eye[2],
+                    view.target[0],
+                    view.target[1],
+                    view.target[2],
+                    view.near,
+                    view.far
+                ));
+            }
+            Err(e) => logging::error(&format!("stage: {e}; the ground and cube stay as the fallback")),
         }
     }
 
@@ -711,59 +741,9 @@ impl Shell {
         }
     }
 
-    /// The work that must not stand between the launch and the first frame: the stage's textures, and the archive survey
-    /// when `survey = on`. Runs once, on the frame after the first one is on the screen.
-    fn after_first_frame(&mut self) {
-        let Self { stage_loaded, stage_install, stage_key, stage_camera, gpu, stage_line, survey_on, .. } = self;
-        let Some(loaded) = stage_loaded.as_ref() else { return };
-        let started = Instant::now();
-        let textures = stage_textures(stage_install.as_deref(), stage_key.as_deref(), &loaded.geometry);
-        let elapsed = started.elapsed();
-        let mut total = loaded.geometry.materials.clone();
-        total.sort_unstable();
-        total.dedup();
-        logging::info(&format!(
-            "textures: {} ms to read {} of {} textures",
-            elapsed.as_millis(),
-            textures.loaded,
-            total.len()
-        ));
-        logging::info(&textures.report());
-        *stage_line = format!("{stage_line} - {} of {} textures", textures.loaded, total.len());
-        let far_limit = render::draw_distance(gpu.as_ref().map_or(quality::Quality::Low, |gpu| gpu.quality));
-        if let (Some(gpu), Some(view)) = (gpu.as_mut(), loaded.view(*stage_camera, far_limit)) {
-            if let Some(scene) = &mut gpu.scene {
-                match scene.set_stage(&gpu.device, &gpu.queue, &loaded.geometry, &textures, view) {
-                    Ok(triangles) => {
-                        logging::info(&format!("textures: {triangles} triangles redrawn with their pictures"))
-                    }
-                    Err(e) => logging::error(&format!("textures: {e}; the stage stays as it is")),
-                }
-            }
-        }
-        if *survey_on {
-            let (Some(install), Some(maps)) =
-                (stage_install.as_deref(), stage_install.as_deref().and_then(stage::maps_dir))
-            else {
-                return;
-            };
-            let started = Instant::now();
-            for line in crate::textures::describe(&maps) {
-                logging::info(&line);
-            }
-            for line in crate::textures::survey(&maps, install) {
-                logging::info(&line);
-            }
-            logging::info(&format!("survey: {} ms", started.elapsed().as_millis()));
-        }
-    }
-
     /// Clears the screen to the colour the controls ask for ([`clear_colour`]).
     fn draw(&mut self) {
-        if !self.textures_done && self.gpu.as_ref().is_some_and(|gpu| gpu.presented >= 1) {
-            self.textures_done = true;
-            self.after_first_frame();
-        }
+        self.poll_loading();
         self.advance_physics(Instant::now());
         let cube_height = self.body.height;
         let status = self.status_line.clone();
@@ -1010,74 +990,5 @@ impl Shell {
             next.render_scale(),
             next.frames_in_flight()
         ));
-    }
-}
-
-/// The stage's textures: the `.ini`'s `[TextureInfo]`, the archive beside it, and the materials the geometry uses.
-///
-/// Nothing here fails the stage: a missing `.ini`, archive or texture is a log line, and the material keeps its tint.
-fn stage_textures(
-    install: Option<&std::path::Path>,
-    key: Option<&str>,
-    geometry: &stage::Drawable,
-) -> crate::textures::Loaded {
-    let (Some(install), Some(key)) = (install, key) else {
-        logging::info("textures: no stage key to look up, every material keeps its tint");
-        return crate::textures::Loaded::default();
-    };
-    // `Maps`, not the install's root: the geometry was read from there, and the `.ini` and the archive sit beside it. The
-    // folder is matched ignoring case, like the stage probe's index.
-    let Some(maps) = stage::maps_dir(install) else {
-        logging::info(&format!("textures: no Maps folder under {}", install.display()));
-        return crate::textures::Loaded::default();
-    };
-    logging::info(&format!("textures: looking in {}", maps.display()));
-    for line in crate::textures::describe(&maps) {
-        logging::info(&line);
-    }
-    for line in crate::textures::survey(&maps, install) {
-        logging::info(&line);
-    }
-    let sections = stage_ini(&maps, key);
-    let mut ids = geometry.materials.clone();
-    ids.sort_unstable();
-    ids.dedup();
-    let loaded = crate::textures::load(&maps, key, &sections, &ids);
-    // Both halves of a name that does not match, side by side: the archive's own entries as stored, and the paths asked
-    // for. Without them a "no entry" is a guess.
-    logging::info(&format!("textures: archive entries (up to 40): {}", loaded.entries.join(" | ")));
-    logging::info(&format!("textures: asked for, e.g.: {}", loaded.asked.join(" | ")));
-    if !loaded.matched.is_empty() {
-        logging::info(&format!("textures: matched: {}", loaded.matched.join(" | ")));
-    }
-    logging::info(&loaded.report());
-    for line in &loaded.skipped {
-        logging::info(&format!("textures: {line}"));
-    }
-    loaded
-}
-
-/// The stage's `.ini`, by name ignoring case; no sections when it is not there or cannot be read.
-fn stage_ini(maps: &std::path::Path, key: &str) -> Vec<rbr_formats::ini::Section> {
-    let wanted = format!("{key}.ini").to_ascii_lowercase();
-    let path = std::fs::read_dir(maps).ok().into_iter().flatten().flatten().map(|entry| entry.path()).find(|path| {
-        path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.to_ascii_lowercase() == wanted)
-    });
-    let Some(path) = path else {
-        logging::info(&format!("textures: {key}.ini is not in {}", maps.display()));
-        return Vec::new();
-    };
-    match std::fs::read(&path) {
-        Ok(bytes) => match rbr_formats::ini::parse(&String::from_utf8_lossy(&bytes)) {
-            Ok(sections) => sections,
-            Err(e) => {
-                logging::info(&format!("textures: {}: {e:?}", path.display()));
-                Vec::new()
-            }
-        },
-        Err(e) => {
-            logging::info(&format!("textures: {}: {e}", path.display()));
-            Vec::new()
-        }
     }
 }

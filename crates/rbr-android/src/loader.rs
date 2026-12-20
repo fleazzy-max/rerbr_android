@@ -1,0 +1,152 @@
+//! Reads the game's files on a thread of its own.
+//!
+//! The stage parse took 1625 ms and the texture read 4227 ms on the A04e, both on the render thread, which froze the
+//! screen for six seconds before the stage appeared. The reads happen here; the uploads stay on the render thread,
+//! because a `wgpu::Device` belongs to the thread that made it.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::Instant;
+
+/// The stage, parsed, with everything the render thread needs to log it.
+pub struct Stage {
+    pub install: PathBuf,
+    pub lists: crate::game::Lists,
+    pub winner: Option<(String, crate::stage::Loaded)>,
+    pub textured: bool,
+    pub reports: Vec<String>,
+    pub lists_ms: u128,
+    pub parse_ms: u128,
+    pub tried: usize,
+}
+
+/// The stage's pictures, read and ready to upload.
+pub struct Textures {
+    pub install: PathBuf,
+    pub key: String,
+    pub loaded: crate::textures::Loaded,
+    pub materials: usize,
+    pub ms: u128,
+}
+
+pub enum Ready {
+    Stage(Box<Stage>),
+    Textures(Box<Textures>),
+    Failed(String),
+}
+
+/// Starts the reads. The receiver is drained by [`crate::app`] once a frame; nothing here touches the GPU.
+pub fn spawn(install: PathBuf, setting: Option<String>, survey: bool) -> Receiver<Ready> {
+    let (send, receive) = channel();
+    let name = "rbr-loader".to_owned();
+    if let Err(e) = std::thread::Builder::new().name(name).spawn(move || run(install, setting, survey, &send)) {
+        crate::logging::error(&format!("loading: the loader thread could not be started: {e}"));
+    }
+    receive
+}
+
+fn run(install: PathBuf, setting: Option<String>, survey: bool, send: &Sender<Ready>) {
+    let lists_started = Instant::now();
+    let lists = match crate::game::lists(&install) {
+        Ok(lists) => lists,
+        Err(e) => {
+            let _ = send.send(Ready::Failed(format!("game lists: {e}")));
+            return;
+        }
+    };
+    let lists_ms = lists_started.elapsed().as_millis();
+    let ids = crate::stage::order_ids(&lists.stage_ids, setting.as_deref());
+    let parsing = Instant::now();
+    let (winner, textured, reports) = crate::stage::prefer_textured(&install, &ids, 8);
+    let parse_ms = parsing.elapsed().as_millis();
+    let materials = winner.as_ref().map(|(_, loaded)| loaded.geometry.materials.clone()).unwrap_or_default();
+    let key = winner.as_ref().map(|(_, loaded)| loaded.summary.file.clone());
+    let stage =
+        Stage { install: install.clone(), lists, winner, textured, reports, lists_ms, parse_ms, tried: ids.len() };
+    if send.send(Ready::Stage(Box::new(stage))).is_err() {
+        return;
+    }
+    let Some(key) = key else { return };
+    let install = install.clone();
+    let started = Instant::now();
+    let loaded = stage_textures(Some(&install), Some(&key), &materials);
+    let ms = started.elapsed().as_millis();
+    let mut distinct = materials.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    let textures = Textures { install: install.clone(), key, loaded, materials: distinct.len(), ms };
+    let _ = send.send(Ready::Textures(Box::new(textures)));
+    if survey {
+        let started = Instant::now();
+        let maps = install.join("Maps");
+        for line in crate::textures::describe(&maps) {
+            crate::logging::info(&line);
+        }
+        for line in crate::textures::survey(&maps, &install) {
+            crate::logging::info(&line);
+        }
+        crate::logging::info(&format!("survey: {} ms", started.elapsed().as_millis()));
+    }
+}
+
+pub fn stage_textures(install: Option<&Path>, key: Option<&str>, materials: &[u32]) -> crate::textures::Loaded {
+    let (Some(install), Some(key)) = (install, key) else {
+        crate::logging::info("textures: no stage key to look up, every material keeps its tint");
+        return crate::textures::Loaded::default();
+    };
+    // `Maps`, not the install's root: the geometry was read from there, and the `.ini` and the archive sit beside it. The
+    // folder is matched ignoring case, like the stage probe's index.
+    let Some(maps) = crate::stage::maps_dir(install) else {
+        crate::logging::info(&format!("textures: no Maps folder under {}", install.display()));
+        return crate::textures::Loaded::default();
+    };
+    crate::logging::info(&format!("textures: looking in {}", maps.display()));
+    for line in crate::textures::describe(&maps) {
+        crate::logging::info(&line);
+    }
+    for line in crate::textures::survey(&maps, install) {
+        crate::logging::info(&line);
+    }
+    let sections = stage_ini(&maps, key);
+    let mut ids = materials.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    let loaded = crate::textures::load(&maps, key, &sections, &ids);
+    // Both halves of a name that does not match, side by side: the archive's own entries as stored, and the paths asked
+    // for. Without them a "no entry" is a guess.
+    crate::logging::info(&format!("textures: archive entries (up to 40): {}", loaded.entries.join(" | ")));
+    crate::logging::info(&format!("textures: asked for, e.g.: {}", loaded.asked.join(" | ")));
+    if !loaded.matched.is_empty() {
+        crate::logging::info(&format!("textures: matched: {}", loaded.matched.join(" | ")));
+    }
+    crate::logging::info(&loaded.report());
+    for line in &loaded.skipped {
+        crate::logging::info(&format!("textures: {line}"));
+    }
+    loaded
+}
+
+/// The stage's `.ini`, by name ignoring case; no sections when it is not there or cannot be read.
+fn stage_ini(maps: &std::path::Path, key: &str) -> Vec<rbr_formats::ini::Section> {
+    let wanted = format!("{key}.ini").to_ascii_lowercase();
+    let path = std::fs::read_dir(maps).ok().into_iter().flatten().flatten().map(|entry| entry.path()).find(|path| {
+        path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.to_ascii_lowercase() == wanted)
+    });
+    let Some(path) = path else {
+        crate::logging::info(&format!("textures: {key}.ini is not in {}", maps.display()));
+        return Vec::new();
+    };
+    match std::fs::read(&path) {
+        Ok(bytes) => match rbr_formats::ini::parse(&String::from_utf8_lossy(&bytes)) {
+            Ok(sections) => sections,
+            Err(e) => {
+                crate::logging::info(&format!("textures: {}: {e:?}", path.display()));
+                Vec::new()
+            }
+        },
+        Err(e) => {
+            crate::logging::info(&format!("textures: {}: {e}", path.display()));
+            Vec::new()
+        }
+    }
+}
