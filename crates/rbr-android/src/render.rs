@@ -16,6 +16,70 @@ use crate::quality;
 use crate::stage;
 
 /// How far the camera sees, in metres, for a quality level. The ground ends there.
+/// The sky dome's colours: deep at the zenith, pale at the horizon.
+pub const SKY_ZENITH: [f32; 3] = [0.20, 0.38, 0.62];
+pub const SKY_HORIZON: [f32; 3] = [0.72, 0.78, 0.85];
+
+/// A hemisphere of `radius` around the origin, `segments` around and `rings` up, its vertices coloured by elevation.
+///
+/// Drawn without writing depth, first in the pass, it fills whatever the stage's geometry does not cover: the red clear
+/// colour was the sky before this, and stays the sky if the dome cannot be built.
+pub(crate) fn dome(radius: f32, segments: usize, rings: usize) -> (Vec<Vertex>, Vec<u32>) {
+    let mut vertices = Vec::with_capacity((segments + 1) * (rings + 1));
+    for ring in 0..=rings {
+        // 0 at the horizon, 1 at the zenith.
+        let elevation = ring as f32 / rings as f32;
+        let angle = elevation * std::f32::consts::FRAC_PI_2;
+        let (sin, cos) = angle.sin_cos();
+        let colour = [
+            SKY_HORIZON[0] + (SKY_ZENITH[0] - SKY_HORIZON[0]) * elevation,
+            SKY_HORIZON[1] + (SKY_ZENITH[1] - SKY_HORIZON[1]) * elevation,
+            SKY_HORIZON[2] + (SKY_ZENITH[2] - SKY_HORIZON[2]) * elevation,
+        ];
+        for segment in 0..=segments {
+            let turn = segment as f32 / segments as f32 * std::f32::consts::TAU;
+            vertices.push(Vertex {
+                position: [cos * turn.cos() * radius, sin * radius, cos * turn.sin() * radius],
+                colour,
+                uv: [0.0, 0.0],
+            });
+        }
+    }
+    let stride = segments + 1;
+    let mut indices = Vec::with_capacity(segments * rings * 6);
+    for ring in 0..rings {
+        for segment in 0..segments {
+            let (a, b) = (ring * stride + segment, ring * stride + segment + 1);
+            let (c, d) = ((ring + 1) * stride + segment, (ring + 1) * stride + segment + 1);
+            indices.extend_from_slice(&[a as u32, c as u32, b as u32, b as u32, c as u32, d as u32]);
+        }
+    }
+    (vertices, indices)
+}
+
+/// The dome sits just inside the far plane, so it is never clipped by it.
+const SKY_RADIUS: f32 = 0.9;
+const SKY_SEGMENTS: usize = 24;
+const SKY_RINGS: usize = 8;
+
+#[cfg(target_os = "android")]
+fn sky_buffers(device: &wgpu::Device, far: f32) -> (wgpu::Buffer, wgpu::Buffer) {
+    use wgpu::util::DeviceExt;
+    let (vertices, indices) = dome(far * SKY_RADIUS, SKY_SEGMENTS, SKY_RINGS);
+    (
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("sky vertices"),
+            contents: bytemuck::cast_slice(&vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        }),
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("sky indices"),
+            contents: bytemuck::cast_slice(&indices),
+            usage: wgpu::BufferUsages::INDEX,
+        }),
+    )
+}
+
 pub fn draw_distance(level: quality::Quality) -> f32 {
     match level {
         quality::Quality::Low => 40.0,
@@ -212,6 +276,10 @@ struct Batch {
 #[cfg(target_os = "android")]
 pub struct Scene {
     pipeline: wgpu::RenderPipeline,
+    sky_pipeline: wgpu::RenderPipeline,
+    sky_vertices: wgpu::Buffer,
+    sky_indices: wgpu::Buffer,
+    sky_count: u32,
     /// Text drawn by the renderer: a View over a native surface gets erased by the next frame.
     overlay_pipeline: wgpu::RenderPipeline,
     overlay_vertices: wgpu::Buffer,
@@ -350,6 +418,44 @@ impl Scene {
             cache: None,
         });
 
+        // The sky: the same shader and the white texel, drawn first and never writing depth, so any geometry covers it.
+        let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sky"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some(VS_SCENE),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(LAYOUT)],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some(FS),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: Default::default(),
+            cache: None,
+        });
+        let (sky_vertices, sky_indices) = sky_buffers(device, far);
+
         let overlay_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("text"),
             layout: Some(&pipeline_layout),
@@ -405,6 +511,10 @@ impl Scene {
         let depth = depth_view(device, width, height);
         let mut scene = Self {
             pipeline,
+            sky_pipeline,
+            sky_vertices,
+            sky_indices,
+            sky_count: (crate::render::dome(far * SKY_RADIUS, SKY_SEGMENTS, SKY_RINGS).1).len() as u32,
             overlay_pipeline,
             overlay_vertices,
             overlay_count: 0,
@@ -574,8 +684,15 @@ impl Scene {
     }
 
     /// The draw distance changed with the quality level: the far plane, and so the horizon, moves.
-    pub fn set_far(&mut self, far: f32) {
+    pub fn set_far(&mut self, device: &wgpu::Device, far: f32) {
+        if (far - self.far).abs() < f32::EPSILON {
+            return;
+        }
         self.far = far;
+        let (sky_vertices, sky_indices) = sky_buffers(device, far);
+        self.sky_vertices = sky_vertices;
+        self.sky_indices = sky_indices;
+        self.sky_count = dome(far * SKY_RADIUS, SKY_SEGMENTS, SKY_RINGS).1.len() as u32;
     }
 
     /// Puts the camera where it sees the whole stage, or the cube when there is none, and the cube where the physics
@@ -622,8 +739,13 @@ impl Scene {
             occlusion_query_set: None,
             multiview_mask: Default::default(),
         });
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(&self.sky_pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_bind_group(1, &self.white, &[]);
+        pass.set_vertex_buffer(0, self.sky_vertices.slice(..));
+        pass.set_index_buffer(self.sky_indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..self.sky_count, 0, 0..1);
+        pass.set_pipeline(&self.pipeline);
         // One scene or the other: a stage replaces the test scene rather than standing on top of it.
         match &self.stage {
             Some(stage) => {
@@ -1128,5 +1250,23 @@ mod tests {
     #[test]
     fn an_empty_stage_makes_no_vertices() {
         assert!(stage_vertices(&[], &[], &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn the_dome_is_a_hemisphere_coloured_by_elevation() {
+        let (vertices, indices) = dome(90.0, 8, 4);
+        assert_eq!(vertices.len(), 9 * 5, "one vertex per segment and ring, plus the seam");
+        assert_eq!(indices.len(), 8 * 4 * 6, "two triangles a cell");
+        for vertex in &vertices {
+            let [x, y, z] = vertex.position;
+            let radius = (x * x + y * y + z * z).sqrt();
+            assert!((radius - 90.0).abs() < 0.01, "{radius} is on the sphere");
+            assert!(y >= -0.01, "no vertex below the horizon");
+        }
+        // The horizon is the pale colour, the zenith the deep one.
+        let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5);
+        assert!(close(vertices[0].colour, SKY_HORIZON), "{:?}", vertices[0].colour);
+        assert!(close(vertices[vertices.len() - 1].colour, SKY_ZENITH), "{:?}", vertices.last().unwrap().colour);
+        assert!(indices.iter().all(|index| *index < vertices.len() as u32), "indices stay inside the mesh");
     }
 }

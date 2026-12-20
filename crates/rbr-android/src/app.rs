@@ -824,7 +824,7 @@ impl Shell {
         }
         if let Some(scene) = &mut gpu.scene {
             scene.set_size(&gpu.device, gpu.config.width, gpu.config.height);
-            scene.set_far(render::draw_distance(gpu.quality));
+            scene.set_far(&gpu.device, render::draw_distance(gpu.quality));
             let started = std::time::Instant::now();
             scene.frame(&gpu.queue, cube_height);
             // The quads are built on the CPU, so they are rebuilt only when the line changes: at 30 fps a phone should
