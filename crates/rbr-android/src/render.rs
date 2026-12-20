@@ -256,6 +256,7 @@ pub fn look_at(eye: [f32; 3], target: [f32; 3], up: [f32; 3]) -> Mat4 {
 }
 
 /// The car's buffers: one mesh, drawn with its own uniform and the white texel until its pictures are read.
+#[cfg(target_os = "android")]
 struct CarMesh {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
@@ -263,6 +264,7 @@ struct CarMesh {
 }
 
 /// The 128 bytes a camera uniform holds: the view and the model, column-major.
+#[cfg(target_os = "android")]
 fn uniforms(view_proj: Mat4, model: Mat4) -> [u8; 128] {
     let mut bytes = [0u8; 128];
     for (index, value) in view_proj.iter().chain(model.iter()).flatten().enumerate() {
@@ -1225,6 +1227,18 @@ fn tint(material: u32) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pose_moves_the_car_without_turning_the_stage() {
+        let still = identity();
+        assert_eq!(multiply(still, still), still, "the identity changes nothing");
+        // A car at (10, 2, -3) turned a quarter turn: the model's own +z, which points at its back, now runs along -x.
+        let turned = pose([10.0, 2.0, -3.0], std::f32::consts::FRAC_PI_2);
+        let placed = multiply(turned, still);
+        assert_eq!([placed[3][0], placed[3][1], placed[3][2]], [10.0, 2.0, -3.0], "the position is the translation");
+        assert!(placed[2][0] < -0.99, "a quarter turn puts the model's +z along -x: {}", placed[2][0]);
+        assert!(placed[2][2].abs() < 0.01, "and leaves nothing of it along z: {}", placed[2][2]);
+    }
 
     #[test]
     fn the_ground_is_a_chequerboard_of_quads() {
