@@ -9,6 +9,29 @@ if [ ! -f "$apk" ]; then
     exit 1
 fi
 
+# The launcher refuses to start the game without a game folder, and the emulator has none: the last failure was
+# "Game files not ready: missing misc.rbz, audio.dat, …" — the job was asking the emulator to run a game whose files
+# were never there. These are **stubs**, a few bytes each, made here on the runner: no game data is in the repository
+# and none is downloaded. They satisfy the readiness check so the renderer comes up and draws its own test scene.
+install=/sdcard/Android/media/dev.rerbr.android/rbr
+adb shell mkdir -p "$install/Cars" "$install/Maps" || exit 1
+python3 - <<'STUB'
+import zipfile
+with zipfile.ZipFile("misc.rbz", "w") as archive:
+    archive.writestr("stub.txt", b"stub")
+with zipfile.ZipFile("physics.rbz", "w") as archive:
+    archive.writestr("Physics/physics.lsp", b"stub")
+open("audio.dat", "wb").write(b"stub")
+open("Cars.ini", "w").write("[Cars]\n")
+open("Tracks.ini", "w").write("[Tracks]\n")
+STUB
+for file in misc.rbz physics.rbz audio.dat; do
+    adb push "$file" "$install/$file" > /dev/null || exit 1
+done
+adb push Cars.ini "$install/Cars/Cars.ini" > /dev/null || exit 1
+adb push Tracks.ini "$install/Maps/Tracks.ini" > /dev/null || exit 1
+echo "stub game folder in place"
+
 if ! adb install -r "$apk"; then
     echo "::error::the APK would not install"
     exit 1
@@ -25,6 +48,7 @@ if adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb pull /sdcard
         | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' | head -1)
 fi
 echo "start button bounds: $point"
+grep -q "Game files not ready" ui.xml && echo "::warning title=Stub install rejected::the launcher still says the game files are missing"
 
 if [ -n "$point" ]; then
     # shellcheck disable=SC2086 # the four numbers are the point of the split
