@@ -704,7 +704,8 @@ impl Shell {
         ));
         logging::info(&textures.report());
         *stage_line = format!("{stage_line} - {} of {} textures", textures.loaded, total.len());
-        if let (Some(gpu), Some(view)) = (gpu.as_mut(), loaded.view(*stage_camera)) {
+        let far_limit = render::draw_distance(gpu.as_ref().map_or(quality::Quality::Low, |gpu| gpu.quality));
+        if let (Some(gpu), Some(view)) = (gpu.as_mut(), loaded.view(*stage_camera, far_limit)) {
             if let Some(scene) = &mut gpu.scene {
                 match scene.set_stage(&gpu.device, &gpu.queue, &loaded.geometry, &textures, view) {
                     Ok(triangles) => {
@@ -766,8 +767,11 @@ impl Shell {
             ));
             // wgpu panics on a validation error, and a panic here would kill the process with a blank screen. The
             // scene is built inside a catch, and a failure is said on screen instead.
-            let stage =
-                self.stage_loaded.as_ref().and_then(|loaded| loaded.view(self.stage_camera).map(|view| (loaded, view)));
+            let far_limit = render::draw_distance(gpu.quality);
+            let stage = self
+                .stage_loaded
+                .as_ref()
+                .and_then(|loaded| loaded.view(self.stage_camera, far_limit).map(|view| (loaded, view)));
             let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut scene = render::Scene::new(
                     &gpu.device,

@@ -109,6 +109,15 @@ pub struct View {
     pub far: f32,
 }
 
+/// The nearest far plane a view is allowed to have: a draw distance of zero or a nonsense would clip everything.
+fn limit(far_limit: f32) -> f32 {
+    if far_limit.is_finite() {
+        far_limit.max(NEAR * 10.0)
+    } else {
+        f32::INFINITY
+    }
+}
+
 /// The scene pipeline's vertical field of view, in radians: `render::Scene` draws with 60 degrees.
 const FOV_Y: f32 = std::f32::consts::PI / 3.0;
 
@@ -147,7 +156,9 @@ impl Loaded {
     /// [`FRAMING_RANGE`], and a value that is not a number is [`FRAMING`], so a settings file can never make a camera
     /// that sees nothing. The far plane is past the box with a margin; the near plane starts half way to the box's
     /// nearest point, so the depth buffer keeps its precision over a kilometre-long stage.
-    pub fn view(&self, framing: f32) -> Option<View> {
+    /// The camera, with its far plane held to `far_limit`: the draw distance is what the quality level chose, and a
+    /// stage that spans three kilometres must not quietly raise it back to four thousand metres.
+    pub fn view(&self, framing: f32, far_limit: f32) -> Option<View> {
         let bounds = self.geometry.bounds?;
         let framing =
             if framing.is_finite() { framing.clamp(*FRAMING_RANGE.start(), *FRAMING_RANGE.end()) } else { FRAMING };
@@ -167,7 +178,7 @@ impl Loaded {
             let ahead = AHEAD * framing.max(1.0);
             let target = [start[0] + fx * ahead, start[1] + TARGET_HEIGHT, start[2] + fz * ahead];
             // The farthest corner of the box still lies in front of the far plane, so no part of the stage is clipped.
-            let far = corner_distance(&bounds, eye) * 1.1 + 1.0;
+            let far = (corner_distance(&bounds, eye) * 1.1 + 1.0).min(limit(far_limit));
             return Some(View { eye, target, near: NEAR, far });
         }
         // No start pose: fit the whole box, from a diagonal so the view is never straight down and the relief shows.
@@ -186,7 +197,7 @@ impl Loaded {
             eye,
             target: centre,
             near: ((distance - radius) * 0.5).max(0.1),
-            far: distance + radius * 2.0 + 1.0,
+            far: (distance + radius * 2.0 + 1.0).min(limit(far_limit)),
         })
     }
 }
@@ -924,7 +935,29 @@ mod tests {
         assert!(drawn.indices.is_empty());
         assert_eq!(drawn.triangles(), 0);
         assert_eq!(drawn.bounds, None);
-        assert_eq!(Loaded::default().view(FRAMING), None, "nothing to look at");
+        assert_eq!(Loaded::default().view(FRAMING, f32::INFINITY), None, "nothing to look at");
+    }
+
+    #[test]
+    fn the_draw_distance_holds_the_far_plane_down() {
+        // track-10 spans 2.8 by 3.3 km and its start pose puts the far corner 4 km away: the fit alone asked for
+        // 4400 m and every frame drew the whole stage, whatever the quality level said.
+        let bounds = Bounds { min: [-1520.0, -34.7, -1563.6], max: [1323.3, -13.4, 1719.9] };
+        let loaded = Loaded {
+            geometry: Drawable { bounds: Some(bounds), ..Drawable::default() },
+            start: Some([-1144.4, -27.4, -1420.3]),
+            ..Loaded::default()
+        };
+        let fitted = loaded.view(FRAMING, f32::INFINITY).expect("a view");
+        assert!(fitted.far > 4000.0, "the fit alone is {} m", fitted.far);
+        let held = loaded.view(FRAMING, 40.0).expect("a view");
+        assert_eq!(held.far, 40.0, "the draw distance wins");
+        assert_eq!(held.eye, fitted.eye, "only the far plane changes");
+        // A draw distance that is zero, negative or not a number still leaves a usable frustum.
+        for nonsense in [0.0, -5.0, f32::NAN] {
+            let view = loaded.view(FRAMING, nonsense).expect("a view");
+            assert!(view.far > view.near, "far {} near {}", view.far, view.near);
+        }
     }
 
     #[test]
@@ -939,7 +972,7 @@ mod tests {
     fn the_view_frames_the_whole_stage_box() {
         let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [10.0, 4.0, 10.0] };
         let loaded = Loaded { geometry: Drawable { bounds: Some(bounds), ..Drawable::default() }, ..Loaded::default() };
-        let view = loaded.view(FRAMING).expect("the box is a view");
+        let view = loaded.view(FRAMING, f32::INFINITY).expect("the box is a view");
         assert_eq!(view.target, bounds.centre(), "the camera looks at the box's centre");
         let offset = [view.eye[0] - view.target[0], view.eye[1] - view.target[1], view.eye[2] - view.target[2]];
         let distance = (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt();
@@ -950,12 +983,18 @@ mod tests {
         assert!(view.near > 0.0 && view.near < distance - bounds.radius(), "the near plane is before the box");
         assert!(view.far > distance + bounds.radius(), "the far plane is past the box");
         // The framing multiplier pulls back; out of range and non-finite values are clamped, never a broken camera.
-        let farther = loaded.view(2.0).expect("a view");
+        let farther = loaded.view(2.0, f32::INFINITY).expect("a view");
         assert!(farther.near > view.near);
         assert!((farther.far - view.far).abs() > 1.0);
-        assert_eq!(loaded.view(0.0).expect("a view").eye, loaded.view(0.25).expect("a view").eye);
-        assert_eq!(loaded.view(99.0).expect("a view").eye, loaded.view(4.0).expect("a view").eye);
-        assert_eq!(loaded.view(f32::NAN).expect("a view").eye, view.eye);
+        assert_eq!(
+            loaded.view(0.0, f32::INFINITY).expect("a view").eye,
+            loaded.view(0.25, f32::INFINITY).expect("a view").eye
+        );
+        assert_eq!(
+            loaded.view(99.0, f32::INFINITY).expect("a view").eye,
+            loaded.view(4.0, f32::INFINITY).expect("a view").eye
+        );
+        assert_eq!(loaded.view(f32::NAN, f32::INFINITY).expect("a view").eye, view.eye);
     }
 
     #[test]
@@ -967,7 +1006,7 @@ mod tests {
             start: Some(start),
             ..Loaded::default()
         };
-        let view = loaded.view(FRAMING).expect("a view");
+        let view = loaded.view(FRAMING, f32::INFINITY).expect("a view");
         let behind = ((start[0] - view.eye[0]).powi(2) + (start[2] - view.eye[2]).powi(2)).sqrt();
         assert!((behind - BACK_OFF).abs() < 1e-3, "the eye is {behind} m behind the start");
         assert!((view.eye[1] - (start[1] + EYE_HEIGHT)).abs() < 1e-6, "the eye is a driver's height above it");
@@ -978,10 +1017,13 @@ mod tests {
         let distance = (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt();
         assert!(view.far > distance, "far {} reaches the farthest corner at {distance}", view.far);
         // The framing multiplier pulls the eye back, and out of range or non-finite values are clamped.
-        let farther = loaded.view(2.0).expect("a view");
+        let farther = loaded.view(2.0, f32::INFINITY).expect("a view");
         assert!(farther.eye[2] < view.eye[2], "framing 2 is farther back");
-        assert_eq!(loaded.view(0.0).expect("a view").eye, loaded.view(0.25).expect("a view").eye);
-        assert_eq!(loaded.view(f32::NAN).expect("a view").eye, view.eye);
+        assert_eq!(
+            loaded.view(0.0, f32::INFINITY).expect("a view").eye,
+            loaded.view(0.25, f32::INFINITY).expect("a view").eye
+        );
+        assert_eq!(loaded.view(f32::NAN, f32::INFINITY).expect("a view").eye, view.eye);
     }
 
     #[test]
@@ -992,7 +1034,7 @@ mod tests {
             start: Some([0.0, 0.0, 0.0]),
             ..Loaded::default()
         };
-        let view = loaded.view(FRAMING).expect("a view");
+        let view = loaded.view(FRAMING, f32::INFINITY).expect("a view");
         assert!((view.eye[2] + BACK_OFF).abs() < 1e-3, "behind the start on -Z: {:?}", view.eye);
         assert!(view.target[2] > 0.0, "and looking along +Z");
     }
@@ -1005,7 +1047,7 @@ mod tests {
             start: Some([f32::NAN, 0.0, 0.0]),
             ..Loaded::default()
         };
-        let view = loaded.view(FRAMING).expect("a view");
+        let view = loaded.view(FRAMING, f32::INFINITY).expect("a view");
         assert!(view.eye[1] > bounds.max[1], "the box fit puts the eye above it");
         assert_eq!(view.target, bounds.centre());
     }

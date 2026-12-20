@@ -26,15 +26,20 @@ pub const SKY_HORIZON: [f32; 3] = [0.72, 0.78, 0.85];
 /// colour was the sky before this, and stays the sky if the dome cannot be built.
 pub(crate) fn dome(radius: f32, segments: usize, rings: usize) -> (Vec<Vertex>, Vec<u32>) {
     let mut vertices = Vec::with_capacity((segments + 1) * (rings + 1));
+    // The rings start below the horizon: a dome that ends exactly at it leaves a band of the clear colour showing
+    // between the sky's rim and the ground as soon as the camera looks down, which is what the emulator's screenshot
+    // showed on the first run.
+    let below = -SKY_BELOW_HORIZON * std::f32::consts::FRAC_PI_2;
     for ring in 0..=rings {
-        // 0 at the horizon, 1 at the zenith.
+        // 0 at the horizon, 1 at the zenith; below the horizon the horizon colour carries on down.
         let elevation = ring as f32 / rings as f32;
-        let angle = elevation * std::f32::consts::FRAC_PI_2;
+        let angle = below + elevation * (std::f32::consts::FRAC_PI_2 - below);
         let (sin, cos) = angle.sin_cos();
+        let shade = ((angle / std::f32::consts::FRAC_PI_2).max(0.0)).min(1.0);
         let colour = [
-            SKY_HORIZON[0] + (SKY_ZENITH[0] - SKY_HORIZON[0]) * elevation,
-            SKY_HORIZON[1] + (SKY_ZENITH[1] - SKY_HORIZON[1]) * elevation,
-            SKY_HORIZON[2] + (SKY_ZENITH[2] - SKY_HORIZON[2]) * elevation,
+            SKY_HORIZON[0] + (SKY_ZENITH[0] - SKY_HORIZON[0]) * shade,
+            SKY_HORIZON[1] + (SKY_ZENITH[1] - SKY_HORIZON[1]) * shade,
+            SKY_HORIZON[2] + (SKY_ZENITH[2] - SKY_HORIZON[2]) * shade,
         ];
         for segment in 0..=segments {
             let turn = segment as f32 / segments as f32 * std::f32::consts::TAU;
@@ -60,7 +65,9 @@ pub(crate) fn dome(radius: f32, segments: usize, rings: usize) -> (Vec<Vertex>, 
 /// The dome sits just inside the far plane, so it is never clipped by it.
 const SKY_RADIUS: f32 = 0.9;
 const SKY_SEGMENTS: usize = 24;
-const SKY_RINGS: usize = 8;
+const SKY_RINGS: usize = 10;
+/// How far below the horizon the dome reaches, as a fraction of a right angle: 0.25 is 22.5 degrees down.
+const SKY_BELOW_HORIZON: f32 = 0.25;
 
 #[cfg(target_os = "android")]
 fn sky_buffers(device: &wgpu::Device, far: f32) -> (wgpu::Buffer, wgpu::Buffer) {
@@ -1261,11 +1268,13 @@ mod tests {
             let [x, y, z] = vertex.position;
             let radius = (x * x + y * y + z * z).sqrt();
             assert!((radius - 90.0).abs() < 0.01, "{radius} is on the sphere");
-            assert!(y >= -0.01, "no vertex below the horizon");
+            // The rim reaches below the horizon by the configured fraction, and no further.
+            let lowest = -(SKY_BELOW_HORIZON * std::f32::consts::FRAC_PI_2).sin() * radius - 0.01;
+            assert!(y >= lowest, "a vertex at {y} is below the rim");
         }
         // The horizon is the pale colour, the zenith the deep one.
         let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5);
-        assert!(close(vertices[0].colour, SKY_HORIZON), "{:?}", vertices[0].colour);
+        assert!(close(vertices[0].colour, SKY_HORIZON), "the rim is the horizon colour: {:?}", vertices[0].colour);
         assert!(close(vertices[vertices.len() - 1].colour, SKY_ZENITH), "{:?}", vertices.last().unwrap().colour);
         assert!(indices.iter().all(|index| *index < vertices.len() as u32), "indices stay inside the mesh");
     }
