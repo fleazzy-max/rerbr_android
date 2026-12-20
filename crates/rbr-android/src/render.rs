@@ -516,7 +516,15 @@ impl Scene {
                 cull_mode: None,
                 ..Default::default()
             },
-            depth_stencil: None,
+            // The scene pass has a depth attachment, and a pipeline without one cannot be used in it — that
+            // mismatch panicked on the emulator. `Always` and no write: the background never hides anything.
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: Default::default(),
             cache: None,
