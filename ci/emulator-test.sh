@@ -167,6 +167,12 @@ picked=/sdcard/Games/RBR
 adb shell mkdir -p "$picked/Cars" "$picked/Maps"
 push Cars.ini "$picked/Cars/Cars.ini" || exit 1
 push Tracks.ini "$picked/Maps/Tracks.ini" || exit 1
+# `game::check` asks for the two archives as well, and for NGP's physics: one byte each is all it looks for, and the
+# point of this run is the folder being taken, not the files being readable.
+: > empty.bin
+for file in misc.rbz audio.dat physics.rbz; do
+    push empty.bin "$picked/$file" || exit 1
+done
 # `files/` is the app's own folder; it exists once the app has written something there, so it is made first, and the
 # path is absolute because `run-as` does not promise a working directory.
 adb shell run-as dev.rerbr.android mkdir -p /data/data/dev.rerbr.android/files || exit 1
