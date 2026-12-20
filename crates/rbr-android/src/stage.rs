@@ -563,31 +563,40 @@ fn take(names: &[String], count: usize) -> Vec<String> {
     names.iter().take(count).cloned().collect()
 }
 
-/// Tries the stages the list names, in order, until one reads. Returns the winner and one line per stage tried.
-///
-/// A stage that cannot be read is not a reason to stop: an install has 68 of them, and the first one the lists name
-/// is not always one whose files are there.
-pub fn try_stages(install: &Path, ids: &[String], limit: usize) -> (Option<(String, Loaded)>, Vec<String>) {
+/// The stage to read: the first in the list whose geometry parses **and** whose textures exist, else the first whose
+/// geometry parses, drawn tinted. `attempt` returns the loaded stage and whether its pictures are there.
+pub fn choose<T>(
+    ids: &[String],
+    limit: usize,
+    mut attempt: impl FnMut(&str) -> Result<(T, bool), String>,
+) -> (Option<(String, T)>, bool, Vec<String>) {
+    let mut fallback: Option<(String, T)> = None;
     let mut reports = Vec::new();
     for id in ids.iter().take(limit) {
-        match probe(install, id) {
-            Ok(loaded) => {
-                // The requested id, the file it resolved to, and the counts: the three facts a naming fault needs.
-                let index = Index::of(install.join("Maps").as_path());
-                let letters: String = map_number(id)
-                    .map(|number| variants(&index, number).iter().collect::<String>())
-                    .unwrap_or_default();
-                let summary = &loaded.summary;
-                reports.push(format!(
-                    "{id} -> {} (variants: {letters}): {} bytes, {} meshes, {} triangles",
-                    summary.file, summary.bytes, summary.meshes, summary.triangles
-                ));
-                return (Some((id.clone(), loaded)), reports);
+        match attempt(id) {
+            Ok((loaded, textured)) => {
+                reports.push(format!("{id}: {}", if textured { "textures" } else { "no pictures" }));
+                if textured {
+                    return (Some((id.clone(), loaded)), true, reports);
+                }
+                if fallback.is_none() {
+                    fallback = Some((id.clone(), loaded));
+                }
             }
             Err(e) => reports.push(format!("{id}: {e}")),
         }
     }
-    (None, reports)
+    (fallback, false, reports)
+}
+
+/// [`choose`] over the install: `probe` reads the geometry, `textures::has_pictures` says whether the pictures are there.
+pub fn prefer_textured(install: &Path, ids: &[String], limit: usize) -> (Option<(String, Loaded)>, bool, Vec<String>) {
+    let maps = install.join("Maps");
+    choose(ids, limit, |id| {
+        let loaded = probe(install, id).map_err(|e| e.to_string())?;
+        let textured = crate::textures::has_pictures(&maps, &loaded.summary.file);
+        Ok((loaded, textured))
+    })
 }
 
 #[cfg(test)]
@@ -1117,9 +1126,35 @@ mod tests {
         let install = temp("try");
         std::fs::create_dir_all(install.join("Maps")).expect("a maps folder");
         let ids = vec!["Maps\\track-1".to_owned(), "Maps\\track-2".to_owned()];
-        let (winner, reports) = try_stages(&install, &ids, 8);
+        let (winner, textured, reports) = prefer_textured(&install, &ids, 8);
         assert!(winner.is_none(), "neither stage is there");
+        assert!(!textured, "nothing to texture");
         assert_eq!(reports.len(), 2, "{reports:?}");
         assert!(reports.iter().all(|report| report.contains("lbs")), "{reports:?}");
+    }
+
+    #[test]
+    fn the_first_stage_with_pictures_wins_over_an_earlier_one_without() {
+        let ids: Vec<String> = ["track-1", "track-2", "track-3"].iter().map(|id| (*id).to_owned()).collect();
+        let (winner, textured, reports) = choose(&ids, 8, |id| match id {
+            "track-1" => Ok(("one", false)),
+            "track-2" => Err("did not read".to_owned()),
+            _ => Ok(("three", true)),
+        });
+        assert_eq!(winner.map(|(id, _)| id), Some("track-3".to_owned()));
+        assert!(textured);
+        assert_eq!(reports, vec!["track-1: no pictures", "track-2: did not read", "track-3: textures"]);
+    }
+
+    #[test]
+    fn with_no_pictures_anywhere_the_first_that_reads_is_kept_tinted() {
+        let ids: Vec<String> = ["track-1", "track-2", "track-3"].iter().map(|id| (*id).to_owned()).collect();
+        let (winner, textured, reports) = choose(&ids, 2, |id| match id {
+            "track-1" => Err("did not read".to_owned()),
+            _ => Ok(("two", false)),
+        });
+        assert_eq!(winner.map(|(id, _)| id), Some("track-2".to_owned()));
+        assert!(!textured, "tinted, not textured");
+        assert_eq!(reports.len(), 2, "the limit stops the walk");
     }
 }

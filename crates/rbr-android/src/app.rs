@@ -98,6 +98,13 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
     shell.layout = settings_text.as_deref().map_or_else(touch::Layout::default, touch::Layout::from_settings);
     shell.hud_on = settings_text.as_deref().is_none_or(|text| !settings::off(text, "hud"));
     shell.stage_camera = settings_text.as_deref().map_or(stage::FRAMING, settings::stage_camera);
+    shell.stage_setting = settings_text.as_deref().and_then(settings::stage);
+    shell.survey_on = settings_text.as_deref().is_some_and(settings::survey);
+    logging::info(&format!(
+        "stage setting: {} (stage = in settings.txt)",
+        shell.stage_setting.as_deref().unwrap_or("none, the first stage whose textures exist")
+    ));
+    logging::info(&format!("survey: {} (survey = on in settings.txt)", if shell.survey_on { "on" } else { "off" }));
     shell.stage_line = "stage: none".to_owned();
     logging::info(&format!(
         "stage camera: framing x{:.2} (stage_camera in settings.txt, {} to {})",
@@ -223,6 +230,11 @@ struct Shell {
     /// whether a slow frame is this side or the GPU's.
     status_shown: std::cell::RefCell<Option<String>>,
     frame_cpu: std::cell::Cell<(u128, u32)>,
+    /// The stage `settings.txt` names, and whether the archive survey was asked for: neither runs unless asked.
+    stage_setting: Option<String>,
+    survey_on: bool,
+    /// Textures are loaded once, after the first frame, so a slow read can never leave the screen blank.
+    textures_done: bool,
     stage_key: Option<String>,
     stage_install: Option<std::path::PathBuf>,
     /// The log a failure points at.
@@ -543,8 +555,20 @@ impl Shell {
                     }
                     // The first stage is not always one whose files are there, so the list is tried in order and every
                     // attempt is logged. The one that reads is kept for the scene to draw.
-                    let ids = self.lists.as_ref().map(|lists| lists.stage_ids.clone()).unwrap_or_default();
-                    let (winner, reports) = crate::stage::try_stages(folder, &ids, 8);
+                    let mut ids = self.lists.as_ref().map(|lists| lists.stage_ids.clone()).unwrap_or_default();
+                    // `stage = track-24_O` goes first, whatever the list says.
+                    if let Some(chosen) = &self.stage_setting {
+                        ids.retain(|id| !id.eq_ignore_ascii_case(chosen));
+                        ids.insert(0, chosen.clone());
+                    }
+                    let parsing = std::time::Instant::now();
+                    let (winner, textured, reports) = crate::stage::prefer_textured(folder, &ids, 8);
+                    logging::info(&format!("stage parse: {} ms", parsing.elapsed().as_millis()));
+                    logging::info(&format!(
+                        "stage: chose {} ({})",
+                        winner.as_ref().map_or("none", |(id, _)| id.as_str()),
+                        if textured { "pictures found" } else { "no pictures, drawn tinted" }
+                    ));
                     for report in &reports {
                         logging::info(&format!("stage try: {report}"));
                     }
@@ -661,8 +685,58 @@ impl Shell {
         }
     }
 
+    /// The work that must not stand between the launch and the first frame: the stage's textures, and the archive survey
+    /// when `survey = on`. Runs once, on the frame after the first one is on the screen.
+    fn after_first_frame(&mut self) {
+        let Self { stage_loaded, stage_install, stage_key, stage_camera, gpu, stage_line, survey_on, .. } = self;
+        let Some(loaded) = stage_loaded.as_ref() else { return };
+        let started = Instant::now();
+        let textures = stage_textures(stage_install.as_deref(), stage_key.as_deref(), &loaded.geometry);
+        let elapsed = started.elapsed();
+        let mut total = loaded.geometry.materials.clone();
+        total.sort_unstable();
+        total.dedup();
+        logging::info(&format!(
+            "textures: {} ms to read {} of {} textures",
+            elapsed.as_millis(),
+            textures.loaded,
+            total.len()
+        ));
+        logging::info(&textures.report());
+        *stage_line = format!("{stage_line} - {} of {} textures", textures.loaded, total.len());
+        if let (Some(gpu), Some(view)) = (gpu.as_mut(), loaded.view(*stage_camera)) {
+            if let Some(scene) = &mut gpu.scene {
+                match scene.set_stage(&gpu.device, &gpu.queue, &loaded.geometry, &textures, view) {
+                    Ok(triangles) => {
+                        logging::info(&format!("textures: {triangles} triangles redrawn with their pictures"))
+                    }
+                    Err(e) => logging::error(&format!("textures: {e}; the stage stays as it is")),
+                }
+            }
+        }
+        if *survey_on {
+            let (Some(install), Some(maps)) =
+                (stage_install.as_deref(), stage_install.as_deref().and_then(stage::maps_dir))
+            else {
+                return;
+            };
+            let started = Instant::now();
+            for line in crate::textures::describe(&maps) {
+                logging::info(&line);
+            }
+            for line in crate::textures::survey(&maps, install) {
+                logging::info(&line);
+            }
+            logging::info(&format!("survey: {} ms", started.elapsed().as_millis()));
+        }
+    }
+
     /// Clears the screen to the colour the controls ask for ([`clear_colour`]).
     fn draw(&mut self) {
+        if !self.textures_done && self.gpu.as_ref().is_some_and(|gpu| gpu.presented >= 1) {
+            self.textures_done = true;
+            self.after_first_frame();
+        }
         self.advance_physics(Instant::now());
         let cube_height = self.body.height;
         let status = self.status_line.clone();
@@ -704,8 +778,9 @@ impl Shell {
                     render::draw_distance(gpu.quality),
                 );
                 if let Some((loaded, view)) = stage {
-                    let textures =
-                        stage_textures(self.stage_install.as_deref(), self.stage_key.as_deref(), &loaded.geometry);
+                    // Nothing is read from the archives before the first frame: the stage goes up tinted, and the
+                    // pictures follow on the frame after it (see `load_textures`).
+                    let textures = crate::textures::Loaded::default();
                     match scene.set_stage(&gpu.device, &gpu.queue, &loaded.geometry, &textures, view) {
                         Ok(0) => logging::error(
                             "stage: no drawable triangles or no finite box to frame; the ground and cube stay as the \

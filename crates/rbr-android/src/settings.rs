@@ -47,6 +47,17 @@ pub fn stage_camera(text: &str) -> f32 {
         })
 }
 
+/// `stage = track-24_O` in `settings.txt`: the stage to read instead of the list's first.
+pub fn stage(text: &str) -> Option<String> {
+    value(text, "stage").map(|value| value.trim().to_owned()).filter(|value| !value.is_empty())
+}
+
+/// `survey = on` in `settings.txt`: walk every archive in the install and log what it holds. Off by default, because it
+/// opens 88 archives and nothing slow may run before the first frame.
+pub fn survey(text: &str) -> bool {
+    value(text, "survey").is_some_and(|value| value.trim().eq_ignore_ascii_case("on"))
+}
+
 /// `text` with `key` set to `value`: its line replaced, or the line added at the end.
 ///
 /// Comments and every other line are kept as they are, so a file the player edited by hand stays readable.
@@ -135,5 +146,20 @@ mod tests {
         assert_eq!(stage_camera("stage_camera = 99"), *crate::stage::FRAMING_RANGE.end());
         assert_eq!(stage_camera("stage_camera = NaN"), crate::stage::FRAMING);
         assert_eq!(stage_camera("stage_camera = inf"), crate::stage::FRAMING);
+    }
+
+    #[test]
+    fn the_survey_is_off_unless_settings_ask_for_it() {
+        assert!(!survey("hud = on"));
+        assert!(!survey("survey = off"));
+        assert!(survey("survey = on"));
+        assert!(survey("survey = ON"));
+    }
+
+    #[test]
+    fn the_stage_setting_names_a_stage() {
+        assert_eq!(stage("stage = track-24_O").as_deref(), Some("track-24_O"));
+        assert_eq!(stage("hud = on"), None);
+        assert_eq!(stage("stage =   "), None);
     }
 }

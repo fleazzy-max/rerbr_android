@@ -534,6 +534,28 @@ pub fn survey(maps: &Path, install: &Path) -> Vec<String> {
     lines
 }
 
+/// Whether a stage has pictures anywhere: an image entry in its archive, or an image file in its loose folder.
+pub fn has_pictures(maps: &Path, stage: &str) -> bool {
+    if let Some(archive) = archive_for(maps, stage) {
+        if let Ok(zip) = rbr_formats::rbz::open(&archive) {
+            if zip.file_names().filter_map(|name| name.ok()).any(|name| is_image(&name)) {
+                return true;
+            }
+        }
+    }
+    let folder = maps.join(format!("{stage}_textures"));
+    let Ok(entries) = std::fs::read_dir(&folder) else { return false };
+    let mut stack: Vec<std::path::PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    while let Some(path) = stack.pop() {
+        if path.is_dir() {
+            stack.extend(std::fs::read_dir(&path).into_iter().flatten().flatten().map(|entry| entry.path()));
+        } else if path.file_name().and_then(|name| name.to_str()).is_some_and(is_image) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Where the stage's archive is: the first of `maps` that holds `{stage}_textures.rbz`, ignoring case.
 pub fn archive_for(maps: &Path, stage: &str) -> Option<PathBuf> {
     let wanted = format!("{stage}_textures.rbz").to_ascii_lowercase();
