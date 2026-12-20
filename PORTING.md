@@ -329,13 +329,17 @@ Deliberately **not** done yet:
   that say which face uses which picture.
 - The start rotation. The car stands at the stage's start *position* and faces the stage's -z; the start chunk's
   rotation is not read yet.
-- Driving. `touch::Controls` is not wired to a pose yet, and NGP physics is not attached to the model: the car stands
-  still while the physics stand-in still bobs its cube.
+- The game's physics. `drive.rs` is a bicycle model: throttle and brake set the speed, the steering turns at a rate
+  that needs speed to work, and `Scene::place_car` moves the model with the result. It is wired to `touch::Controls`
+  and tested on the host (accelerate along the front, brake to rest without reversing, no turn at a standstill, a
+  bounded turn at speed, coasting to rest). NGP physics in process replaces it once the stage's collision surfaces are
+  read into it, and nothing here knows about surfaces, grip or gears.
 - Wheels, damage and lamps: the model's own parts are all drawn at their rest placement.
 
 Verified so far: the reader (unit tests for the world matrix, the material hash and the empty model; an end-to-end
 synthetic model whose vertices land under a three-level chain and whose face name becomes the triangle's material), the
-pose matrix, and that everything compiles for arm64 and the APK runs (CI green: apk and emulator).
+pose matrix, the bicycle model's six behaviours, and that everything compiles for arm64 and the APK runs (CI green: apk
+and emulator; run [50666562434](https://github.com/fleazzy-max/rerbr_android/actions/runs/50666562434), 166 host tests).
 
 **Not verified: the car on a screen.** The emulator's stub game folder has no `Cars.ini` entries (`game lists: 0 cars`),
 so no car is read there. The first run that draws a car will be the phone's.
@@ -490,6 +494,7 @@ start, with the stage's view behind it.
 | 1. Start a stage | the stage draws as before, and a car stands at the start | `car: impreza.sgc - N meshes, M triangles, K ms off the render thread`, then `car: M triangles from V positions drawn at the start pose` |
 | 2. The status line | it has a fourth line, `car: <file> - M triangles` | the same numbers as above |
 | 3. Look at the car | it is at the start of the road, upright, roughly car-sized; its panels are different shades, not one colour | — |
+| 3b. Drive it | the left thumb steers and the right one is throttle/brake (`touch.rs`); the car moves away, turns only while moving, and stops under the brake | the status line's `car N km/h at (x, z)` changes as it moves |
 | 4. If it is missing or wrong | say which: not drawn, in the sky, under the road, upside down, huge, tiny, one flat blob | `E car: …` says why it was not read (no `Cars.ini` entry, an unreadable or encrypted `.sgc`) |
 
 Send back `logs/crash.log`. The three numbers that matter are the car's mesh count, its triangle count and the `K ms` the
@@ -525,6 +530,7 @@ What to check after installing `app-arm64-v8a-debug.apk`, and the line in `logs/
 
 A black screen, a close with no dialog, or a `startup:` line that the screen never showed are all failures worth a log.
 | 2026-12-20 | The present mode and the wait are logged, and the mode is a setting: `present = fifo | mailbox | immediate`, `present wait N ms` in the fps line (the time `get_current_texture` blocks), and the startup line carries the commit (`rbr-android 0.1.0-alpha.10 (45613d2) starting`). A steady 30 fps on a 60 Hz screen means a frame between 16.7 and 33.3 ms, and this is the measurement that separates vsync from the GPU | emulator: `present: Fifo of [Fifo] offered by the surface (nothing, so fifo asked for)`; with `present = immediate` in `settings.txt`, `present: Immediate is not offered, using Fifo` and `present: Fifo of [Fifo] offered by the surface (immediate asked for)` — the setting is read and honoured as far as the surface allows. CI run [50655221739](https://github.com/fleazzy-max/rerbr_android/actions/runs/50655221739) |
+| 2026-12-20 | **The car drives (milestone 5, second step).** `drive.rs`: a bicycle model with `ACCELERATION`, `BRAKING`, `COASTING`, `TOP_SPEED` and a turn rate that needs speed (`MAX_TURN_RATE` at `TURN_SPEED` or below, opening up above it). `app::advance_physics` steps it beside the stand-in body, `draw` hands its pose to `Scene::place_car`, and the status line shows `car N km/h at (x, z)` instead of the body's height once a car is on the stage. Six host tests: throttle along the front, brake to rest and no reverse, no turn at a standstill, a bounded turn at speed, the handbrake, coasting to rest | host: 166 tests. CI run [50666562434](https://github.com/fleazzy-max/rerbr_android/actions/runs/50666562434) green (apk + emulator). **On a screen and in the thumbs: unverified — the emulator has no car to drive** |
 | 2026-12-20 | **The car is read and drawn (milestone 5, first step).** `car.rs` reads a retail `.sgc` with `rbr_formats::sgc`: every mesh under its chained world matrices, first uvs, triangles, and a material per face name. `render::Scene` gained a `model` matrix (the camera uniform is 128 bytes now) and a second uniform and bind group for the car, so the car is the one mesh that moves: `set_car` uploads it, `place_car` moves it, and the stage stays at the identity. The loader reads the car after the stage is on its way, so a car that fails costs one line of the log. An earlier attempt depended on `rbr-render`, which dragged SDL3, cpal and egui into the APK's graph and broke the host tests' link step; the format crate alone is enough for geometry | host: 160 tests, including an end-to-end synthetic model built from the format's own framing (three-level chain, face name → material) and the pose matrix. CI: apk and emulator green. **The car on a screen: unverified — the emulator's stub has no `Cars.ini` entries (`game lists: 0 cars`), so the first drawn car is the phone's** |
 | 2026-12-20 | The stage parse (1625 ms on the A04e) and the texture read (4227 ms) move off the render thread: `loader.rs` runs `game::lists`, `stage::prefer_textured` and the archive read on its own thread, and the frame drains a channel and uploads what has arrived. The status line says `stage: loading...` until the stage is up, then the stage swaps in, then its pictures. `stage::order_ids` (the `stage =` setting first, matched ignoring case, once) is the ordering, and it is tested | emulator: `loading: reading … off the render thread`, `stage line: stage: loading...`, `loading: 47 ms for the lists, 0 ms for the stage, off the render thread` — the first frame is no longer behind the parse. Host: 153 tests |
 | 2026-12-20 | Draw distance raised: `low` 40 → 100 m, `medium` 140, `high` 240, because 40 m left the buildings outside the far plane while the frame stayed at 30 fps. The far plane clips fragments, not submissions, so the fps line now reports `N triangles submitted` and the loader logs `stage reach` (half / 90% / 99% / farthest vertex from the start), so the next distance is chosen from the geometry | emulator: `scene: 320x160, draw distance 100 m`, `fps: … 812 triangles submitted` (the stub scene). The real stage's reach and submission count need the A04e and its own files: **not yet run** |
