@@ -1232,11 +1232,12 @@ mod tests {
     fn a_pose_moves_the_car_without_turning_the_stage() {
         let still = identity();
         assert_eq!(multiply(still, still), still, "the identity changes nothing");
-        // A car at (10, 2, -3) turned a quarter turn: the model's own +z, which points at its back, now runs along -x.
+        // A car at (10, 2, -3) turned a quarter turn: the model's +z, which points at its back, now runs along +x, so
+        // its front (the model's -z) looks along -x.
         let turned = pose([10.0, 2.0, -3.0], std::f32::consts::FRAC_PI_2);
         let placed = multiply(turned, still);
         assert_eq!([placed[3][0], placed[3][1], placed[3][2]], [10.0, 2.0, -3.0], "the position is the translation");
-        assert!(placed[2][0] < -0.99, "a quarter turn puts the model's +z along -x: {}", placed[2][0]);
+        assert!(placed[2][0] > 0.99, "a quarter turn puts the model's +z along +x: {}", placed[2][0]);
         assert!(placed[2][2].abs() < 0.01, "and leaves nothing of it along z: {}", placed[2][2]);
     }
 
