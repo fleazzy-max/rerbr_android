@@ -104,23 +104,42 @@ echo "no crash, and the game is running"
 
 # The present mode has to be shown to work without a phone in hand: the first run logs the mode it chose and the modes
 # the surface offers, the second asks for immediate and must log that it got it.
-if ! grep -q "present: " logcat.txt; then
+# The present mode has to be shown to work without a phone in hand: the first run logs the mode it chose and the modes
+# the surface offers, the second asks for immediate and must log that it got it. `ReRBR` is in the pattern because
+# "present wait" in the fps line is not the present line.
+if ! grep -q "ReRBR.*present: " logcat.txt; then
     echo "::error title=No present line::the app did not log its present mode"
+    grep -E "ReRBR" logcat.txt | tail -20 || echo "(none)"
     exit 1
 fi
-grep -E "present: |fps: " logcat.txt | tail -4 || true
+grep -E "ReRBR.*(present: |fps: )" logcat.txt | tail -4 || true
 
 printf 'present = immediate\n' > settings.txt
 push settings.txt "$install/settings.txt" || exit 1
 adb shell am force-stop dev.rerbr.android
+sleep 3
 adb logcat -c
-adb shell am start -W -n dev.rerbr.android/.StartActivity
-sleep 12
-adb logcat -d > logcat-immediate.txt
-if ! grep -q "present: Immediate" logcat-immediate.txt; then
+adb shell am start -W -n dev.rerbr.android/.StartActivity || true
+# The emulator is slow and `am start -W` has been seen to take longer than a fixed sleep: poll for the line instead,
+# and say what the app did log if it never comes.
+taken=no
+for _ in $(seq 1 20); do
+    sleep 3
+    adb logcat -d > logcat-immediate.txt
+    if grep -q "ReRBR.*present: " logcat-immediate.txt; then
+        taken=yes
+        break
+    fi
+done
+if [ "$taken" = no ]; then
+    echo "::error title=No second start::the app did not log a present mode after the restart"
+    grep -E "ReRBR" logcat-immediate.txt | tail -20 || echo "(none)"
+    exit 1
+fi
+if ! grep -q "ReRBR.*present: Immediate" logcat-immediate.txt; then
     echo "::error title=Immediate not taken::present = immediate did not reach the surface"
-    grep -E "present: " logcat-immediate.txt | tail -4 || echo "(no present line at all)"
+    grep -E "ReRBR.*present: " logcat-immediate.txt | tail -4
     exit 1
 fi
 echo "present = immediate was taken"
-grep -E "present: |fps: " logcat-immediate.txt | tail -6 || true
+grep -E "ReRBR.*(present: |fps: )" logcat-immediate.txt | tail -6 || true
