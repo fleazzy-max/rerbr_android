@@ -24,6 +24,26 @@ pub const SKY_HORIZON: [f32; 3] = [0.72, 0.78, 0.85];
 ///
 /// Drawn without writing depth, first in the pass, it fills whatever the stage's geometry does not cover: the red clear
 /// colour was the sky before this, and stays the sky if the dome cannot be built.
+/// Two triangles covering the whole screen, coloured from the zenith at the top to the horizon at the bottom.
+///
+/// The dome is geometry, and geometry can leave gaps: the emulator showed a band of the clear colour between the
+/// ground's edge and the sky, and the clear colour is the touch diagnostic, so the band was bright red. This fills
+/// every pixel first, so whatever the geometry does, the background is sky.
+pub(crate) fn background() -> Vec<Vertex> {
+    let mut vertices = Vec::with_capacity(6);
+    for (x, y, colour) in [
+        (-1.0, 1.0, SKY_ZENITH),
+        (1.0, 1.0, SKY_ZENITH),
+        (1.0, -1.0, SKY_HORIZON),
+        (-1.0, 1.0, SKY_ZENITH),
+        (1.0, -1.0, SKY_HORIZON),
+        (-1.0, -1.0, SKY_HORIZON),
+    ] {
+        vertices.push(Vertex { position: [x, y, 0.0], colour, uv: [0.0, 0.0] });
+    }
+    vertices
+}
+
 pub(crate) fn dome(radius: f32, segments: usize, rings: usize) -> (Vec<Vertex>, Vec<u32>) {
     let mut vertices = Vec::with_capacity((segments + 1) * (rings + 1));
     // The rings start below the horizon: a dome that ends exactly at it leaves a band of the clear colour showing
@@ -286,6 +306,8 @@ struct Batch {
 pub struct Scene {
     pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
+    background_pipeline: wgpu::RenderPipeline,
+    background_vertices: wgpu::Buffer,
     sky_vertices: wgpu::Buffer,
     sky_indices: wgpu::Buffer,
     sky_count: u32,
@@ -464,6 +486,41 @@ impl Scene {
             cache: None,
         });
         let (sky_vertices, sky_indices) = sky_buffers(device, far);
+        let background_vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("sky background"),
+            contents: bytemuck::cast_slice(&background()),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        // Screen space, no depth: drawn first, under everything, and unable to leave a pixel untouched.
+        let background_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sky background"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some(VS_SCREEN),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(LAYOUT)],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some(FS),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: Default::default(),
+            cache: None,
+        });
 
         let overlay_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("text"),
@@ -521,6 +578,8 @@ impl Scene {
         let mut scene = Self {
             pipeline,
             sky_pipeline,
+            background_pipeline,
+            background_vertices,
             sky_vertices,
             sky_indices,
             sky_count: (crate::render::dome(far * SKY_RADIUS, SKY_SEGMENTS, SKY_RINGS).1).len() as u32,
@@ -748,6 +807,11 @@ impl Scene {
             occlusion_query_set: None,
             multiview_mask: Default::default(),
         });
+        pass.set_pipeline(&self.background_pipeline);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_bind_group(1, &self.white, &[]);
+        pass.set_vertex_buffer(0, self.background_vertices.slice(..));
+        pass.draw(0..6, 0..1);
         pass.set_pipeline(&self.sky_pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.set_bind_group(1, &self.white, &[]);
