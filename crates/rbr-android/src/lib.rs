@@ -16,6 +16,8 @@ mod content;
 #[cfg(any(target_os = "android", test))]
 mod diag;
 #[cfg(any(target_os = "android", test))]
+mod drive;
+#[cfg(any(target_os = "android", test))]
 mod game;
 #[cfg(any(target_os = "android", test))]
 mod paths;

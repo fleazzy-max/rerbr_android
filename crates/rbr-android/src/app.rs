@@ -243,6 +243,8 @@ struct Shell {
     stage_shown: bool,
     /// The car's triangles, once one has been read, and the line the overlay says about it.
     car_loaded: Option<crate::car::Loaded>,
+    /// Where the car is and how fast it is going, once it has been put on the stage.
+    driving: Option<crate::drive::Car>,
     car_line: String,
     car_shown: bool,
     stage_key: Option<String>,
@@ -738,17 +740,19 @@ impl Shell {
         let (Some(loaded), Some(gpu)) = (self.car_loaded.as_ref(), self.gpu.as_mut()) else { return };
         let Some(scene) = gpu.scene.as_mut() else { return };
         // The stage's start chunk gives the car its place; its rotation is not read yet, so it faces -z.
-        let model = match self.stage_loaded.as_ref().and_then(|stage| stage.start) {
-            Some(start) => render::pose(start, 0.0),
-            None => render::identity(),
-        };
+        let start = self.stage_loaded.as_ref().and_then(|stage| stage.start).unwrap_or([0.0; 3]);
+        let model = render::pose(start, 0.0);
         match scene.set_car(&gpu.device, &loaded.geometry, model) {
             Ok(0) => logging::error("car: no drawable triangles; the stage is drawn without it"),
             Ok(triangles) => {
                 self.car_shown = true;
+                self.driving = Some(crate::drive::Car::at(start, 0.0));
                 logging::info(&format!(
-                    "car: {triangles} triangles from {} positions drawn at the start pose",
-                    loaded.geometry.positions.len()
+                    "car: {triangles} triangles from {} positions drawn at ({:.1}, {:.1}, {:.1}), facing -z",
+                    loaded.geometry.positions.len(),
+                    start[0],
+                    start[1],
+                    start[2]
                 ));
             }
             Err(e) => logging::error(&format!("car: {e}")),
@@ -799,6 +803,11 @@ impl Shell {
         self.poll_loading();
         self.advance_physics(Instant::now());
         let cube_height = self.body.height;
+        if let (Some(car), Some(gpu)) = (self.driving, &self.gpu) {
+            if let Some(scene) = &gpu.scene {
+                scene.place_car(render::pose(car.position, car.yaw));
+            }
+        }
         let status = self.status_line.clone();
         let background = clear_colour(self.shown);
         let (Some(window), Some(gpu)) = (&self.window, &mut self.gpu) else { return };
@@ -934,8 +943,12 @@ impl Shell {
         let elapsed = self.last_frame.map_or(0.0, |last| now.saturating_duration_since(last).as_secs_f32());
         self.last_frame = Some(now);
         let steps = self.clock.advance(elapsed);
+        let controls = self.controls.controls();
         for _ in 0..steps {
             self.body.step(sim::STEP, 9.81);
+            if let Some(car) = self.driving.as_mut() {
+                car.step(sim::STEP, &controls);
+            }
         }
         if self.status_at.is_some_and(|at| now.saturating_duration_since(at) < STATUS_EVERY) {
             return;
@@ -943,10 +956,17 @@ impl Shell {
         self.status_at = Some(now);
         let presented = self.gpu.as_ref().map_or(0, |gpu| gpu.presented);
         let line = format!(
-            "physics {} Hz - {:.1} s\nbody {:.2} m\n{}\n{}",
+            "physics {} Hz - {:.1} s\n{}\n{}\n{}",
             sim::HZ,
             self.clock.simulated(),
-            self.body.height,
+            self.driving.map_or_else(|| format!("body {:.2} m", self.body.height), |car| {
+                format!(
+                    "car {:.0} km/h at ({:.0}, {:.0})",
+                    car.speed * 3.6,
+                    car.position[0],
+                    car.position[2]
+                )
+            }),
             self.stage_line,
             self.car_line
         );
