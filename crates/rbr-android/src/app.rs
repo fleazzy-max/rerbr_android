@@ -219,6 +219,10 @@ struct Shell {
     stage_camera: f32,
     /// The stage whose files read (`track-4_E`) and the install root it was read under. The texture archive and the
     /// `.ini` are looked up from these — under `Maps`, matched ignoring case — not from the list's spelling.
+    /// The status line last handed to the renderer, and the CPU time the frame's own work took: the two numbers that say
+    /// whether a slow frame is this side or the GPU's.
+    status_shown: std::cell::RefCell<Option<String>>,
+    frame_cpu: std::cell::Cell<(u128, u32)>,
     stage_key: Option<String>,
     stage_install: Option<std::path::PathBuf>,
     /// The log a failure points at.
@@ -746,10 +750,18 @@ impl Shell {
         if let Some(scene) = &mut gpu.scene {
             scene.set_size(&gpu.device, gpu.config.width, gpu.config.height);
             scene.set_far(render::draw_distance(gpu.quality));
+            let started = std::time::Instant::now();
             scene.frame(&gpu.queue, cube_height);
-            scene.set_status(&gpu.queue, &status);
+            // The quads are built on the CPU, so they are rebuilt only when the line changes: at 30 fps a phone should
+            // not spend its frame on text that has not moved.
+            if self.status_shown.borrow().as_deref() != Some(status.as_str()) {
+                scene.set_status(&gpu.queue, &status);
+                *self.status_shown.borrow_mut() = Some(status.clone());
+            }
             scene.draw(&mut encoder, &view, background);
             scene.draw_overlay(&mut encoder, &view);
+            let (nanos, frames) = self.frame_cpu.get();
+            self.frame_cpu.set((nanos + started.elapsed().as_nanos(), frames + 1));
         }
         gpu.queue.submit(Some(encoder.finish()));
         gpu.queue.present(frame);
@@ -842,6 +854,14 @@ impl Shell {
         self.hud = Some((now, presented));
         let frames = presented.saturating_sub(last_presented);
         let fps = frames as f32 / elapsed.as_secs_f32();
+        let (nanos, frames_cpu) = self.frame_cpu.replace((0, 0));
+        if frames_cpu > 0 {
+            logging::info(&format!(
+                "fps: {} frames, cpu {:.1} ms a frame (scene, text and draw recording)",
+                frames_cpu,
+                nanos as f64 / f64::from(frames_cpu) / 1e6
+            ));
+        }
         let mut line = perf::hud_text(fps, ui::memory(&app));
         if let Some(lists) = &self.lists {
             line.push_str(" · ");
@@ -901,6 +921,13 @@ fn stage_textures(
     ids.sort_unstable();
     ids.dedup();
     let loaded = crate::textures::load(&maps, key, &sections, &ids);
+    // Both halves of a name that does not match, side by side: the archive's own entries as stored, and the paths asked
+    // for. Without them a "no entry" is a guess.
+    logging::info(&format!("textures: archive entries (up to 40): {}", loaded.entries.join(" | ")));
+    logging::info(&format!("textures: asked for, e.g.: {}", loaded.asked.join(" | ")));
+    if !loaded.matched.is_empty() {
+        logging::info(&format!("textures: matched: {}", loaded.matched.join(" | ")));
+    }
     logging::info(&loaded.report());
     for line in &loaded.skipped {
         logging::info(&format!("textures: {line}"));

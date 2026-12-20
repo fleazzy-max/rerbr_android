@@ -39,6 +39,12 @@ pub struct Loaded {
     pub loaded: usize,
     pub skipped: Vec<String>,
     pub bytes: usize,
+    /// The archive's first entries as stored, and the paths the loader asked for: the two halves of a name that does not
+    /// match, printed side by side.
+    pub entries: Vec<String>,
+    pub asked: Vec<String>,
+    /// The entries that matched, as stored, one a material.
+    pub matched: Vec<String>,
 }
 
 impl Loaded {
@@ -53,16 +59,6 @@ impl Loaded {
             if self.skipped.is_empty() { String::new() } else { format!(": {}", self.skipped.join("; ")) }
         )
     }
-}
-
-/// The archive entry a `[TextureInfo]` file name names: `track-4_E_textures\dry\road.dds`.
-///
-/// `file_name` is what the stage's `.ini` holds (`road.tga` in retail, `road.dds` in some conversions); the archive keeps
-/// DDS, so the extension is replaced. `weather` is the folder: `dry` first, then `damp`, then `wet`.
-pub fn archive_path(stage: &str, weather: &str, file_name: &str) -> String {
-    let stem = file_name.rsplit(['\\', '/']).next().unwrap_or(file_name);
-    let stem = stem.rsplit_once('.').map_or(stem, |(stem, _)| stem);
-    format!("{stage}_textures\\{weather}\\{stem}.dds")
 }
 
 /// The texture file names a stage's `.ini` gives, by `TextureInfo` index.
@@ -318,6 +314,32 @@ fn halve(width: u32, height: u32, pixels: Vec<u8>) -> (u32, u32, Vec<u8>) {
     (w, h, out)
 }
 
+/// The paths to try for a `[TextureInfo]` name, in the order the desktop's loader would: the three weather folders, with
+/// and without the ground wear folder, in the extensions an archive may hold (`.dds`, and the `.tga` the `.ini` names),
+/// and — for an archive that stores entries without the stage's folder — the entry alone.
+pub fn candidates(stage: &str, name: &str) -> Vec<String> {
+    let stem = rbr_formats::stage_textures::stem(name);
+    let mut out = Vec::new();
+    for weather in ["dry", "damp", "wet"] {
+        for wear in [None, Some("new")] {
+            for extension in ["dds", "tga", "png"] {
+                let inner = match wear {
+                    Some(wear) => format!("{weather}\\{wear}\\{stem}.{extension}"),
+                    None => format!("{weather}\\{stem}.{extension}"),
+                };
+                out.push(format!("{stage}_textures\\{inner}"));
+                out.push(inner);
+            }
+        }
+    }
+    out
+}
+
+/// An entry name reduced to what two names must share to be the same entry: lower case, one separator.
+fn normal(name: &str) -> String {
+    name.replace('/', "\\").to_ascii_lowercase()
+}
+
 /// Where the stage's archive is: the first of `maps` that holds `{stage}_textures.rbz`, ignoring case.
 pub fn archive_for(maps: &Path, stage: &str) -> Option<PathBuf> {
     let wanted = format!("{stage}_textures.rbz").to_ascii_lowercase();
@@ -343,6 +365,14 @@ pub fn load(maps: &Path, stage: &str, sections: &[rbr_formats::ini::Section], id
             return loaded;
         }
     };
+    // The archive's names as stored, and the same names reduced for comparison: an entry is found by its normalised name,
+    // so a case or a separator that differs from what the desktop writes cannot hide a texture.
+    let stored: Vec<String> = zip.file_names().filter_map(|name| name.ok()).map(|name| name.into_owned()).collect();
+    let mut index: HashMap<String, String> = HashMap::new();
+    for entry in &stored {
+        index.entry(normal(entry)).or_insert_with(|| entry.clone());
+    }
+    loaded.entries = stored.iter().take(40).cloned().collect();
     let mut textures = HashMap::new();
     for &id in ids {
         if textures.contains_key(&id) {
@@ -352,22 +382,31 @@ pub fn load(maps: &Path, stage: &str, sections: &[rbr_formats::ini::Section], id
             loaded.skipped.push(format!("texture {id}: no TextureInfo entry"));
             continue;
         };
-        // The entry is read inside the loop: a `ZipFile` borrows the archive, so it cannot outlive the iteration.
-        let mut entry = None;
-        for weather in ["dry", "damp", "wet"] {
-            let path = archive_path(stage, weather, name);
-            let Ok(mut file) = rbr_formats::rbz::by_name(&mut zip, &path.replace('\\', "/")) else { continue };
-            let mut bytes = Vec::new();
-            if std::io::Read::read_to_end(&mut file, &mut bytes).is_ok() {
-                entry = Some((path, bytes));
-                break;
-            }
+        let wanted = candidates(stage, name);
+        if loaded.asked.is_empty() {
+            loaded.asked = wanted.iter().take(6).cloned().collect();
         }
-        let Some((path, file)) = entry else {
-            loaded.skipped.push(format!("texture {id} ({name}): no archive entry"));
+        let Some(entry) = wanted.iter().find_map(|candidate| index.get(&normal(candidate)).cloned()) else {
+            loaded.skipped.push(format!(
+                "texture {id} ({name}): no entry among {} tried, e.g. {}",
+                wanted.len(),
+                wanted[0]
+            ));
             continue;
         };
-        match decode(&file) {
+        // The entry is read inside the loop: a `ZipFile` borrows the archive, so it cannot outlive the iteration.
+        let Ok(mut file) = rbr_formats::rbz::by_name(&mut zip, &entry) else {
+            loaded.skipped.push(format!("texture {id} ({name}): {entry} could not be read"));
+            continue;
+        };
+        let mut bytes = Vec::new();
+        if std::io::Read::read_to_end(&mut file, &mut bytes).is_err() {
+            loaded.skipped.push(format!("texture {id} ({name}): {entry} could not be read to its end"));
+            continue;
+        }
+        loaded.matched.push(entry.clone());
+        let path = entry;
+        match decode(&bytes) {
             Ok((width, height, pixels)) => {
                 let (width, height, pixels) = downscale(width, height, pixels);
                 textures.insert(id, Texture { width, height, levels: mips(width, height, pixels) });
@@ -469,10 +508,82 @@ mod tests {
         assert!(skipped.is_empty(), "halving was enough: {skipped:?}");
     }
 
+    /// A stored (uncompressed) ZIP holding `entries`, which are written exactly as given.
+    fn zip_with(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        let crc32 = |bytes: &[u8]| {
+            let mut crc = 0xffff_ffffu32;
+            for byte in bytes {
+                crc ^= u32::from(*byte);
+                for _ in 0..8 {
+                    crc = if crc & 1 == 1 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
+                }
+            }
+            !crc
+        };
+        let mut out = Vec::new();
+        let mut central = Vec::new();
+        for (name, data) in entries {
+            let offset = out.len() as u32;
+            out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&crc32(data).to_le_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(data);
+            central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&[0u8; 4]);
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&crc32(data).to_le_bytes());
+            central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            central.extend_from_slice(&[0u8; 12]);
+            central.extend_from_slice(&offset.to_le_bytes());
+            central.extend_from_slice(name.as_bytes());
+        }
+        let directory = out.len() as u32;
+        out.extend_from_slice(&central);
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&[0u8; 4]);
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(central.len() as u32).to_le_bytes());
+        out.extend_from_slice(&directory.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    /// A 4×4 DXT1 file, one mid-grey block.
+    fn dxt1_file() -> Vec<u8> {
+        dds_dxt1(4, 4, &dxt1_grey(128))
+    }
+
     #[test]
-    fn the_archive_path_follows_the_stages_own_naming() {
-        assert_eq!(archive_path("track-4_E", "dry", "road.tga"), "track-4_E_textures\\dry\\road.dds");
-        assert_eq!(archive_path("track-4_E", "wet", "a\\b\\road.dds"), "track-4_E_textures\\wet\\road.dds");
+    fn an_entry_stored_in_another_case_with_backslashes_is_found() {
+        // The archive as RallySimFans rewrites it: upper case, backslashes, no wear folder.
+        let archive = zip_with(&[("TRACK-4_E_TEXTURES\\DRY\\Road01.DDS", dxt1_file())]);
+        let maps = std::env::temp_dir().join(format!("rbr-mixed-{}", std::process::id()));
+        std::fs::create_dir_all(&maps).expect("a folder");
+        std::fs::write(maps.join("track-4_E_textures.rbz"), &archive).expect("an archive");
+        let section = rbr_formats::ini::Section {
+            name: "TextureInfo".to_owned(),
+            entries: vec![("Texture1".to_owned(), "ROAD01.tga".to_owned())],
+        };
+        let loaded = load(&maps, "track-4_E", &[section], &[1]);
+        assert_eq!(loaded.loaded, 1, "{}", loaded.report());
+        assert_eq!(loaded.matched, vec!["TRACK-4_E_TEXTURES\\DRY\\Road01.DDS".to_owned()]);
+        assert!(loaded.textures.get(&1).is_some_and(|texture| texture.width == 4));
+        std::fs::remove_dir_all(&maps).ok();
     }
 
     #[test]
