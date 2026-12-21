@@ -43,10 +43,20 @@ fn model_file(install: &std::path::Path, name: &str) -> Result<std::path::PathBu
     let entries = rbr_formats::cars::parse(&text).map_err(|e| format!("{}: {e}", ini.display()))?;
     let entry = entries
         .iter()
-        .find(|entry| entry.file_name.rsplit(['\\', '/']).next().is_some_and(|file| file.eq_ignore_ascii_case(name)))
+        .find(|entry| names(&entry.file_name, name))
         .ok_or_else(|| format!("{name}: no Cars.ini entry names it ({} cars there)", entries.len()))?;
     rbr_formats::cars::resolve(install, &entry.file_name)
         .ok_or_else(|| format!("{}: not under {}", entry.file_name, install.display()))
+}
+
+/// Whether `Cars.ini`'s `file_name` is the car asked for: the whole DOS path when the name has one (the game's list
+/// hands over `Cars\xsara\xsara.sgc`), else just the file part (`xsara.sgc`). Ignoring case, as the game's folders are.
+fn names(file_name: &str, name: &str) -> bool {
+    if name.contains(['\\', '/']) {
+        file_name.eq_ignore_ascii_case(name)
+    } else {
+        file_name.rsplit(['\\', '/']).next().is_some_and(|file| file.eq_ignore_ascii_case(name))
+    }
 }
 
 /// The model's meshes as one drawable: positions, first uvs, triangles, and a material per triangle.
@@ -104,6 +114,45 @@ mod tests {
         // A quarter turn about y: +z becomes +x, so (0, 0, 1) lands on (1, 0, 0).
         let turned = [[0.0, 0.0, 1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0]];
         assert_eq!(place(turned, [0.0, 0.0, 1.0]), [1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_car_is_read_from_an_install_by_the_path_its_cars_ini_gives() {
+        let root = std::env::temp_dir().join(format!("rbr-car-probe-{}", std::process::id()));
+        let car_dir = root.join("Cars").join("XSARA");
+        std::fs::create_dir_all(&car_dir).unwrap();
+        std::fs::write(
+            root.join("Cars").join("Cars.ini"),
+            "[Car00]\r\nFileName \t= \"Cars\\xsara\\xsara.sgc\"\r\nIniFile \t= \"Cars\\xsara\\xsara.ini\"\r\n\
+             ShaderFile\t= \"Cars\\xsara\\xsara_shaders.ini\"\r\nShaderSettings \t= \"Cars\\xsara\\xsara_shader_settings\"\r\n\
+             TexturePath\t= \"Cars\\xsara\\Textures\\\"\r\n",
+        )
+        .unwrap();
+        std::fs::write(
+            car_dir.join("Xsara.sgc"),
+            file(&[
+                (sgc::KIND_HELPER, SUBTYPE_HELPER, node_body("car", 1, -1, [0.0; 3])),
+                (sgc::KIND_GEOMETRY, 1, mesh_body(10, 1, [1.0, 0.0, 0.0])),
+            ]),
+        )
+        .unwrap();
+        // The whole path, as `game::lists` hands it over, and the bare file name as well.
+        for name in ["Cars\\xsara\\xsara.sgc", "xsara.sgc"] {
+            let loaded = probe(&root, name).expect("the car reads");
+            assert_eq!(loaded.meshes, 1, "{name}");
+            assert_eq!(loaded.geometry.triangles(), 1, "{name}");
+            assert_eq!(loaded.geometry.positions[0], [1.0, 0.0, 0.0], "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_car_is_named_by_its_path_or_its_file() {
+        let listed = "Cars\\XSARA\\Xsara.sgc";
+        assert!(names(listed, "Cars\\xsara\\xsara.sgc"), "the game's list gives the whole path");
+        assert!(names(listed, "xsara.sgc"), "a bare file name matches the file part");
+        assert!(!names(listed, "impreza.sgc"), "another car does not");
+        assert!(!names(listed, "Cars\\impreza\\xsara.sgc"), "another folder with the same file does not");
     }
 
     #[test]
