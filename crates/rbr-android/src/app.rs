@@ -31,6 +31,7 @@ const PICKED: &str = "picked_folder.txt";
 /// The colour the screen clears to when nothing is touched (a dark red, so that a black screen is never mistaken for
 /// a frame).
 /// The tyre the physics probe races on: tarmac (`0`-`2` tarmac, `3`-`5` gravel, `6` snow). The boot only needs one.
+#[cfg(all(target_os = "android", target_arch = "aarch64"))]
 const PROBE_TYRE: u32 = 0;
 
 const CLEAR: wgpu::Color = wgpu::Color { r: 0.12, g: 0.02, b: 0.03, a: 1.0 };
@@ -771,6 +772,7 @@ impl Shell {
     /// Uploads the car, once: it stands where the stage's start chunk put it, facing the heading that chunk gives it.
     /// Boots the game's own physics once, on a thread of its own, for the stage and car in play: what APK 2 answers is
     /// whether it boots on this phone and what a step costs. The car keeps being driven by `drive` either way.
+    #[cfg(all(target_os = "android", target_arch = "aarch64"))]
     fn start_probe(&mut self) {
         if self.probed {
             return;
@@ -782,6 +784,12 @@ impl Shell {
         };
         self.probed = true;
         crate::physics_probe::start(install, stage, car.index as u32, PROBE_TYRE);
+    }
+
+    /// Nothing on a target the game's physics cannot be built for: the emulator's `x86_64` has no `ispc_rt` kernel.
+    #[cfg(not(all(target_os = "android", target_arch = "aarch64")))]
+    fn start_probe(&mut self) {
+        let _ = self.probed;
     }
 
     /// Whether the scene already holds the car: a rebuilt scene holds nothing until it is uploaded again.

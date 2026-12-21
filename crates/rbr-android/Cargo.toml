@@ -19,9 +19,16 @@ bytemuck = { version = "1", features = ["derive"] }
 rbr-formats = { path = "../rbr-formats" }
 # The game's physics, in process: an Android app cannot start the standalone binary as a child.
 rbr-physics = { path = "../rbr-physics" }
+
+# The game's physics, booted from the desktop program's library: the boot, the stage reading and the step, so the app
+# boots it with the same code rather than a copy of it. `rbr-image` (through `rbr-btb`) wants `intel_tex_2`, whose
+# `ispc_rt` ships no kernel for `x86_64-linux-android`, so this is arm64 only and the emulator's build has no probe.
+[target.'cfg(all(target_os = "android", target_arch = "aarch64"))'.dependencies]
 rbr-gameplay = { path = "../rbr-gameplay" }
-# The desktop program's library half: the boot, the stage reading and the step, so the app boots the game's physics
-# with the same code the desktop program does rather than a copy of it.
+rbr-standalone = { path = "../rbr-standalone" }
+
+[dev-dependencies]
+rbr-gameplay = { path = "../rbr-gameplay" }
 rbr-standalone = { path = "../rbr-standalone" }
 
 [target.'cfg(target_os = "android")'.dependencies]

@@ -74,7 +74,7 @@ pub fn probe(install: &Path, stage: &str, car: u32, tyre: u32) -> Result<Vec<Str
 ///
 /// The boot wants more stack than a thread's default, so this goes through the standalone's own guard. Nothing is
 /// waited for: the app keeps drawing while the phone works out whether it can run the game's physics at all.
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", target_arch = "aarch64"))]
 pub fn start(install: std::path::PathBuf, stage: String, car: u32, tyre: u32) {
     let spawned = std::thread::Builder::new().name("ngp-probe".to_owned()).spawn(move || {
         crate::logging::info(&format!(
