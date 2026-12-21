@@ -79,16 +79,22 @@ pub fn drawable(elements: &[sgc::Element]) -> Drawable {
             out.positions.push(apply(&placement, vertex.position));
             out.uvs.push(mesh.uvs.get(index).copied().unwrap_or([0.0; 2]));
         }
-        let first = out.indices.len();
+        // The mesh's first triangle in the combined list: `materials` counts triangles, `indices` counts vertices.
+        let first = out.indices.len() / 3;
         for triangle in &mesh.triangles {
             out.indices.extend(triangle.iter().map(|index| base + u32::from(*index)));
         }
-        // A face covers a run of the mesh's triangles, in file order; they take its name as their material.
+        // A face covers a run of the mesh's own triangles, `start_index` being an offset into them (`start_index / 3`
+        // triangles in, as the desktop reads it). Its name is their material.
         out.materials.resize(out.indices.len() / 3, u32::MAX);
         for face in &mesh.faces {
-            let start = first + face.start_index as usize / 3;
-            let end = (start + face.prim_count as usize).min(out.materials.len());
-            out.materials[start.min(end)..end].fill(hash(&face.name));
+            let count = face.prim_count as usize;
+            let start = (face.start_index as usize).checked_div(3).map(|at| first + at);
+            let Some(start) = start.filter(|_| face.start_index as usize % 3 == 0) else { continue };
+            let end = (start + count).min(out.materials.len());
+            if start < end {
+                out.materials[start..end].fill(hash(&face.name));
+            }
         }
     }
     out
