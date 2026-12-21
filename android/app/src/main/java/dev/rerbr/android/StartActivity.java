@@ -128,8 +128,23 @@ public class StartActivity extends Activity {
             final String answer = Native.checkGame(gameFolder().getAbsolutePath());
             return answer == null ? new String[] {"missing", "the native check did not answer"} : answer.split("\n", 3);
         } catch (Throwable e) {
-            return new String[] {"missing", "the native check failed: " + e};
+            final String text = "the native check failed: " + describe(e);
+            android.util.Log.e("ReRBR", text);
+            return new String[] {"missing", text};
         }
+    }
+
+    /**
+     * A throwable with its causes. A `NoClassDefFoundError` says only which class failed, because the failure was its
+     * static block: the reason (`UnsatisfiedLinkError: dlopen failed: cannot locate symbol ...`) is the cause.
+     */
+    private static String describe(final Throwable e) {
+        final StringBuilder text = new StringBuilder(String.valueOf(e));
+        Throwable cause = e.getCause();
+        for (int depth = 0; cause != null && depth < 4; depth++, cause = cause.getCause()) {
+            text.append(" <- ").append(cause);
+        }
+        return text.toString();
     }
 
     private static boolean ready(final String[] check) {
