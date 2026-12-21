@@ -130,6 +130,16 @@ jobs:
             echo "== $abi"
             readelf -h "$so" | grep -E "Class|Machine"
             readelf -sW "$so" | grep -E "android_main|ANativeActivity_onCreate"
+            # The loader resolves every relocation at dlopen (`BIND_NOW`), so a symbol no Android library defines
+            # fails `System.loadLibrary`, which the phone reports as a `NoClassDefFoundError` on the class whose
+            # static block loaded it. APK 2 shipped `__gxx_personality_v0` that way and never started.
+            case "$abi" in
+              arm64-v8a) triple=aarch64-linux-android ;;
+              x86_64) triple=x86_64-linux-android ;;
+              *) echo "no triple for $abi"; exit 1 ;;
+            esac
+            sh android/check-library.sh "$so" \
+              "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot" "$triple" "$API_LEVEL"
           done
 
       - name: Assemble the debug APK
