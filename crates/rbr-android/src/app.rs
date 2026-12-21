@@ -735,7 +735,6 @@ impl Shell {
         }
     }
 
-    /// Uploads the car, once: it stands where the stage's start chunk put it, so its model is the identity.
     /// The yaw that puts the car's nose along the stage's start heading, or along the stage's -z without one.
     ///
     /// The car's nose is its model's -z, which [`render::pose`] turns by `yaw` to `(sin yaw, 0, -cos yaw)`, so the yaw
@@ -747,21 +746,22 @@ impl Shell {
         forward[0].atan2(-forward[2])
     }
 
+    /// Uploads the car, once: it stands where the stage's start chunk put it, facing the heading that chunk gives it.
     fn show_car(&mut self) {
+        // Read before the GPU borrow: the yaw needs the whole of `self`, and the borrow needs `self.gpu`.
+        let yaw = self.start_yaw();
+        let start = self.stage_loaded.as_ref().and_then(|stage| stage.start).unwrap_or([0.0; 3]);
+        let heading = self.stage_loaded.as_ref().and_then(|stage| stage.start_forward);
         let (Some(loaded), Some(gpu)) = (self.car_loaded.as_ref(), self.gpu.as_mut()) else { return };
         let Some(scene) = gpu.scene.as_mut() else { return };
-        // The stage's start chunk gives the car its place; its rotation is not read yet, so it faces -z.
-        let start = self.stage_loaded.as_ref().and_then(|stage| stage.start).unwrap_or([0.0; 3]);
-        let yaw = self.start_yaw();
         let model = render::pose(start, yaw);
         match scene.set_car(&gpu.device, &loaded.geometry, model) {
             Ok(0) => logging::error("car: no drawable triangles; the stage is drawn without it"),
             Ok(triangles) => {
                 self.car_shown = true;
                 self.driving = Some(crate::drive::Car::at(start, yaw));
-                let heading = self.stage_loaded.as_ref().and_then(|stage| stage.start_forward);
                 logging::info(&format!(
-                    "car: {triangles} triangles from {} positions drawn at ({:.1}, {:.1}, {:.1}), facing yaw                      {:.3} rad ({})",
+                    "car: {triangles} triangles from {} positions drawn at ({:.1}, {:.1}, {:.1}), facing yaw {:.3} rad ({})",
                     loaded.geometry.positions.len(),
                     start[0],
                     start[1],
