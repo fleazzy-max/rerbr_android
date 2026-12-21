@@ -61,17 +61,22 @@ fn names(file_name: &str, name: &str) -> bool {
 
 /// The model's meshes as one drawable: positions, first uvs, triangles, and a material per triangle.
 ///
-/// Each mesh is placed by its chained world matrix (a 3x4 row-major `[R | t]`, applied as `R * p + t`). A face's
-/// name is its material, so the model's panels are told apart before its pictures are read.
+/// Each mesh is placed the way the game places it: its chained world matrix (`sgc::chained_worlds`) and then its own
+/// 56-byte transform block, which the loader composes into a second matrix (`part_to_car`, the desktop's
+/// `coords::part_to_car`). On the body the block is the identity; on the wheels it turns the mesh by pi about y, and on
+/// the doors it undoes the node's rotation. Without it the parts whose block is not the identity stand away from the
+/// car — which is what the first run on the phone showed. A face's name is its material, so the model's panels are told
+/// apart before its pictures are read.
 pub fn drawable(elements: &[sgc::Element]) -> Drawable {
     let chained = sgc::chained_worlds(elements);
     let mut out = Drawable::default();
     for element in elements {
         let sgc::Element::Mesh(mesh) = element else { continue };
         let world = chained.get(&mesh.node.id).copied().unwrap_or(mesh.node.world);
+        let placement = part_to_car(world, mesh.node.transform.words());
         let base = out.positions.len() as u32;
         for (index, vertex) in mesh.vertices.iter().enumerate() {
-            out.positions.push(place(world, vertex.position));
+            out.positions.push(apply(&placement, vertex.position));
             out.uvs.push(mesh.uvs.get(index).copied().unwrap_or([0.0; 2]));
         }
         let first = out.indices.len();
@@ -89,12 +94,81 @@ pub fn drawable(elements: &[sgc::Element]) -> Drawable {
     out
 }
 
-/// `world * [p; 1]` for a 3x4 matrix whose rows are `[R | t]`.
-fn place(world: [[f32; 4]; 3], position: [f32; 3]) -> [f32; 3] {
-    [0, 1, 2].map(|row| {
-        let w = &world[row];
-        w[0] * position[0] + w[1] * position[1] + w[2] * position[2] + w[3]
-    })
+/// A 4x4 matrix in the column-vector convention: `m[row][column]`, the translation in the last column.
+type Mat4 = [[f32; 4]; 4];
+
+/// A mesh's placement in its car: `F * T * R1 * R2 * S * R2^-1`.
+///
+/// `F` is the node's chained world matrix (a 3x4 `[R | t]`), and the rest is its 14-word transform block read the way
+/// HedgeHog3D reads it (`HH_H7ReadTransform`, 1.02 `0x1000c7a0`; `sgc::Transform::words` is the same order): a
+/// translation, an angle and axis, a scale, and a second angle and axis, each rotation being the quaternion
+/// `axis * sin(angle / 2), cos(angle / 2)`. This is the desktop's `coords::part_to_car`, word for word.
+fn part_to_car(world: [[f32; 4]; 3], words: [f32; 14]) -> Mat4 {
+    let translation = translation([words[0], words[1], words[2]]);
+    let r1 = rotation(words[3], [words[4], words[5], words[6]]);
+    let r2 = rotation(words[10], [words[11], words[12], words[13]]);
+    let scale = scaling([words[7], words[8], words[9]]);
+    let mut out = affine(world);
+    for matrix in [translation, r1, r2, scale, transpose(r2)] {
+        out = multiply(out, matrix);
+    }
+    out
+}
+
+/// `m * [p; 1]`, the translation column included.
+fn apply(m: &Mat4, position: [f32; 3]) -> [f32; 3] {
+    [0, 1, 2].map(|row| m[row][0] * position[0] + m[row][1] * position[1] + m[row][2] * position[2] + m[row][3])
+}
+
+/// `a * b`: `b` is applied first, as on column vectors.
+fn multiply(a: Mat4, b: Mat4) -> Mat4 {
+    let mut out = [[0.0; 4]; 4];
+    for (row, cells) in out.iter_mut().enumerate() {
+        for (column, cell) in cells.iter_mut().enumerate() {
+            *cell = (0..4).map(|k| a[row][k] * b[k][column]).sum();
+        }
+    }
+    out
+}
+
+/// A 3x4 matrix whose rows are `[R | t]`, as a 4x4.
+fn affine(world: [[f32; 4]; 3]) -> Mat4 {
+    [world[0], world[1], world[2], [0.0, 0.0, 0.0, 1.0]]
+}
+
+fn translation(t: [f32; 3]) -> Mat4 {
+    [[1.0, 0.0, 0.0, t[0]], [0.0, 1.0, 0.0, t[1]], [0.0, 0.0, 1.0, t[2]], [0.0, 0.0, 0.0, 1.0]]
+}
+
+fn scaling(s: [f32; 3]) -> Mat4 {
+    [[s[0], 0.0, 0.0, 0.0], [0.0, s[1], 0.0, 0.0], [0.0, 0.0, s[2], 0.0], [0.0, 0.0, 0.0, 1.0]]
+}
+
+/// The rotation of the quaternion `axis * sin(angle / 2), cos(angle / 2)`.
+fn rotation(angle: f32, axis: [f32; 3]) -> Mat4 {
+    let (sin, cos) = (angle * 0.5).sin_cos();
+    let (x, y, z, w) = (axis[0] * sin, axis[1] * sin, axis[2] * sin, cos);
+    let (x2, y2, z2) = (x + x, y + y, z + z);
+    let (xx, xy, xz) = (x * x2, x * y2, x * z2);
+    let (yy, yz, zz) = (y * y2, y * z2, z * z2);
+    let (wx, wy, wz) = (w * x2, w * y2, w * z2);
+    [
+        [1.0 - (yy + zz), xy - wz, xz + wy, 0.0],
+        [xy + wz, 1.0 - (xx + zz), yz - wx, 0.0],
+        [xz - wy, yz + wx, 1.0 - (xx + yy), 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+}
+
+/// The inverse of a rotation: its transpose, which is all a transform block's second rotation ever needs.
+fn transpose(m: Mat4) -> Mat4 {
+    let mut out = [[0.0; 4]; 4];
+    for (row, cells) in out.iter_mut().enumerate() {
+        for (column, cell) in cells.iter_mut().enumerate() {
+            *cell = m[column][row];
+        }
+    }
+    out
 }
 
 /// A stable number for a material name: the same name always tints the same way, across runs and phones.
@@ -106,14 +180,51 @@ fn hash(name: &str) -> u32 {
 mod tests {
     use super::*;
 
+    /// An identity transform block: no translation, no rotation, unit scale.
+    const IDENTITY_BLOCK: [f32; 14] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+
     #[test]
     fn a_world_matrix_places_a_vertex() {
         // A translation of (10, 2, -3) and no rotation: the row-major [R | t] form the format stores.
         let world = [[1.0, 0.0, 0.0, 10.0], [0.0, 1.0, 0.0, 2.0], [0.0, 0.0, 1.0, -3.0]];
-        assert_eq!(place(world, [1.0, 1.0, 1.0]), [11.0, 3.0, -2.0]);
+        assert_eq!(apply(&affine(world), [1.0, 1.0, 1.0]), [11.0, 3.0, -2.0]);
         // A quarter turn about y: +z becomes +x, so (0, 0, 1) lands on (1, 0, 0).
         let turned = [[0.0, 0.0, 1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0]];
-        assert_eq!(place(turned, [0.0, 0.0, 1.0]), [1.0, 0.0, 0.0]);
+        assert_eq!(apply(&affine(turned), [0.0, 0.0, 1.0]), [1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn an_identity_block_leaves_the_world_matrix_alone() {
+        let world = [[1.0, 0.0, 0.0, 5.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
+        let placed = part_to_car(world, IDENTITY_BLOCK);
+        assert_eq!(apply(&placed, [1.0, 2.0, 3.0]), [6.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn a_blocks_translation_moves_the_mesh() {
+        let mut block = IDENTITY_BLOCK;
+        block[0..3].copy_from_slice(&[1.0, 2.0, 3.0]);
+        let world = [[1.0, 0.0, 0.0, 10.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
+        assert_eq!(apply(&part_to_car(world, block), [0.0, 0.0, 0.0]), [11.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn a_blocks_half_turn_about_y_turns_the_mesh() {
+        // The wheels' block turns them by pi about y, so a point on +x lands on -x.
+        let mut block = IDENTITY_BLOCK;
+        block[3] = std::f32::consts::PI;
+        block[4..7].copy_from_slice(&[0.0, 1.0, 0.0]);
+        let placed = part_to_car([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]], block);
+        let turned = apply(&placed, [1.0, 0.0, 0.0]);
+        assert!(turned[0] < -0.99 && turned[2].abs() < 0.01, "a half turn about y sends +x to -x: {turned:?}");
+    }
+
+    #[test]
+    fn a_blocks_scale_applies() {
+        let mut block = IDENTITY_BLOCK;
+        block[7..10].copy_from_slice(&[2.0, 2.0, 2.0]);
+        let placed = part_to_car([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]], block);
+        assert_eq!(apply(&placed, [1.0, 0.0, 0.0]), [2.0, 0.0, 0.0]);
     }
 
     #[test]
@@ -186,7 +297,9 @@ mod tests {
         b.push(0);
         b.extend_from_slice(&id.to_le_bytes());
         b.extend_from_slice(&parent.to_le_bytes());
-        b.extend(f32s(&[1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]));
+        // The identity block: no translation, no rotation, no scale. The field order is `words`': translation, angle
+        // and axis, scale, second angle and axis.
+        b.extend(f32s(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0]));
         b.extend(f32s(&[
             1.0,
             0.0,
