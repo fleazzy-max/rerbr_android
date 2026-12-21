@@ -279,9 +279,13 @@ pub fn identity() -> Mat4 {
 }
 
 /// A translation and a yaw about y, for a car's pose in stage space.
+///
+/// The car model's nose is its -z (`coords::car_to_stage`), so at yaw 0 the nose points along the stage's -z and a
+/// positive yaw turns it towards +x — the same convention as `drive::Car::forward`, which
+/// `a_pose_turns_the_nose_the_way_driving_turns_it` holds this to.
 pub fn pose(position: [f32; 3], yaw: f32) -> Mat4 {
     let (sin, cos) = yaw.sin_cos();
-    [[cos, 0.0, -sin, 0.0], [0.0, 1.0, 0.0, 0.0], [sin, 0.0, cos, 0.0], [position[0], position[1], position[2], 1.0]]
+    [[cos, 0.0, sin, 0.0], [0.0, 1.0, 0.0, 0.0], [-sin, 0.0, cos, 0.0], [position[0], position[1], position[2], 1.0]]
 }
 
 /// `a * b`, column-major: the result applies `b` first.
@@ -373,6 +377,8 @@ pub struct Scene {
     stage: Option<StageMesh>,
     /// The car's triangles, in its own model space, and where it is.
     car: Option<CarMesh>,
+    /// Where the frame is looked at from while a car is driven, over the stage's own fit.
+    chase: std::cell::Cell<Option<stage::View>>,
     /// Where the car stands: its model matrix, written into the car's uniform every frame.
     car_model: std::cell::Cell<Mat4>,
     width: u32,
@@ -663,6 +669,7 @@ impl Scene {
             cube_at,
             stage: None,
             car: None,
+            chase: std::cell::Cell::new(None),
             car_model: std::cell::Cell::new(identity()),
             car_camera,
             car_group,
@@ -836,10 +843,12 @@ impl Scene {
     /// says it is.
     pub fn frame(&self, queue: &wgpu::Queue, cube_height: f32) {
         let aspect = self.width as f32 / self.height.max(1) as f32;
-        let (eye, target, near, far) = match &self.stage {
+        let (eye, target, near, far) = match (&self.stage, self.chase.get()) {
+            // A driven car is looked at from behind itself: the player's view wins over the stage's fit.
+            (Some(_), Some(chase)) => (chase.eye, chase.target, chase.near, chase.far.max(self.far)),
             // The stage's own view reaches past its box; the draw distance is only a floor, never the clip that hid it.
-            Some(stage) => (stage.view.eye, stage.view.target, stage.view.near, stage.view.far.max(self.far)),
-            None => ([7.0, 4.5, 9.0], [0.0, 1.0, 0.0], 0.1, self.far),
+            (Some(stage), None) => (stage.view.eye, stage.view.target, stage.view.near, stage.view.far.max(self.far)),
+            (None, _) => ([7.0, 4.5, 9.0], [0.0, 1.0, 0.0], 0.1, self.far),
         };
         let projection = perspective(60f32.to_radians(), aspect, near, far);
         let view = look_at(eye, target, [0.0, 1.0, 0.0]);
@@ -853,6 +862,11 @@ impl Scene {
             let offset = self.cube_at * std::mem::size_of::<Vertex>() as u64;
             queue.write_buffer(&self.vertices, offset, bytemuck::cast_slice(&moved));
         }
+    }
+
+    /// Looks the frame at `view` instead of the stage's own fit, or at the stage's own fit with `None`.
+    pub fn chase(&self, view: Option<stage::View>) {
+        self.chase.set(view);
     }
 
     /// Draws the stage into `view`, clearing it first. Without a stage, draws the diagnostic ground and cube.
@@ -1229,15 +1243,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_pose_turns_the_nose_the_way_driving_turns_it() {
+        // The one thing that must never drift apart: the direction the car is drawn facing, and the direction the
+        // driving moves it in.
+        for yaw in [0.0, 0.4, std::f32::consts::FRAC_PI_2, -1.1, 3.0] {
+            let placed = pose([0.0; 3], yaw);
+            let nose = [
+                placed[0][0] * 0.0 + placed[1][0] * 0.0 + placed[2][0] * -1.0,
+                placed[0][1] * 0.0 + placed[1][1] * 0.0 + placed[2][1] * -1.0,
+                placed[0][2] * 0.0 + placed[1][2] * 0.0 + placed[2][2] * -1.0,
+            ];
+            let forward = crate::drive::Car::at([0.0; 3], yaw).forward();
+            for (drawn, driven) in nose.iter().zip(forward) {
+                assert!((drawn - driven).abs() < 0.001, "yaw {yaw}: drawn {nose:?}, driven {forward:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_pose_moves_the_car_without_turning_the_stage() {
         let still = identity();
         assert_eq!(multiply(still, still), still, "the identity changes nothing");
-        // A car at (10, 2, -3) turned a quarter turn: the model's +z, which points at its back, now runs along +x, so
-        // its front (the model's -z) looks along -x.
+        // A car at (10, 2, -3) turned a quarter turn: the model's +z, which points at its back, now runs along -x, so
+        // its nose (the model's -z) looks along +x.
         let turned = pose([10.0, 2.0, -3.0], std::f32::consts::FRAC_PI_2);
         let placed = multiply(turned, still);
         assert_eq!([placed[3][0], placed[3][1], placed[3][2]], [10.0, 2.0, -3.0], "the position is the translation");
-        assert!(placed[2][0] > 0.99, "a quarter turn puts the model's +z along +x: {}", placed[2][0]);
+        assert!(placed[2][0] < -0.99, "a quarter turn puts the model's +z along -x: {}", placed[2][0]);
         assert!(placed[2][2].abs() < 0.01, "and leaves nothing of it along z: {}", placed[2][2]);
     }
 

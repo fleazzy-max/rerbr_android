@@ -146,6 +146,10 @@ pub struct Loaded {
     pub geometry: Drawable,
     /// The car start's position from the `(2,11)` chunk, for the log.
     pub start: Option<[f32; 3]>,
+    /// The heading that chunk gives the car, unit length, or `None` when it gives none. Read the way the desktop's
+    /// `start_pose` reads it: x is pitch and y is yaw, so the forward is `(sin yaw cos pitch, -sin pitch, cos yaw cos
+    /// pitch)`; the matrix the chunk also carries is skipped, as the loader skips it.
+    pub start_forward: Option<[f32; 3]>,
 }
 
 impl Loaded {
@@ -368,11 +372,24 @@ pub fn probe(install: &Path, stage: &str) -> Result<Loaded, String> {
     let mut summary = count(&parsed.chunks, bytes.len());
     summary.file = file;
     let geometry = drawable(&parsed.chunks);
-    let start = parsed.chunks.iter().find_map(|chunk| match chunk {
-        rbr_formats::lbs::Chunk::StartLocation(location) => Some(location.position),
+    let location = parsed.chunks.iter().find_map(|chunk| match chunk {
+        rbr_formats::lbs::Chunk::StartLocation(location) => Some(location),
         _ => None,
     });
-    Ok(Loaded { summary, geometry, start })
+    let start = location.map(|location| location.position);
+    let start_forward = location.and_then(|location| start_forward(location.rotation));
+    Ok(Loaded { summary, geometry, start, start_forward })
+}
+
+/// The forward a start chunk's rotation gives: x is pitch, y is yaw, z is unused. `None` for a zero heading, which no
+/// retail stage has but a hand-made one can.
+pub fn start_forward(rotation: [f32; 3]) -> Option<[f32; 3]> {
+    let [pitch, yaw, _] = rotation;
+    let (sin_yaw, cos_yaw) = yaw.sin_cos();
+    let (sin_pitch, cos_pitch) = pitch.sin_cos();
+    let forward = [sin_yaw * cos_pitch, -sin_pitch, cos_yaw * cos_pitch];
+    let length = (forward[0] * forward[0] + forward[1] * forward[1] + forward[2] * forward[2]).sqrt();
+    (length > 1e-6).then(|| [forward[0] / length, forward[1] / length, forward[2] / length])
 }
 
 /// Turns the parsed geometry into positions and triangles, the way the desktop's `block_mesh` does.
@@ -996,6 +1013,18 @@ mod tests {
     }
 
     #[test]
+    fn the_start_heading_follows_the_chunks_rotation() {
+        // Yaw 0 faces the stage's +z, a quarter turn faces +x, and pitch tips the forward down.
+        let level = start_forward([0.0, 0.0, 0.0]).expect("a heading");
+        assert!((level[2] - 1.0).abs() < 1e-6 && level[0].abs() < 1e-6, "yaw 0 faces +z: {level:?}");
+        let right = start_forward([0.0, std::f32::consts::FRAC_PI_2, 0.0]).expect("a heading");
+        assert!((right[0] - 1.0).abs() < 1e-6, "a quarter turn faces +x: {right:?}");
+        let down = start_forward([std::f32::consts::FRAC_PI_4, 0.0, 0.0]).expect("a heading");
+        assert!(down[1] < -0.7, "a positive pitch looks down: {down:?}");
+        assert!(start_forward([f32::NAN, f32::NAN, 0.0]).is_none(), "a nonsense rotation gives no heading");
+    }
+
+    #[test]
     fn the_draw_distance_holds_the_far_plane_down() {
         // track-10 spans 2.8 by 3.3 km and its start pose puts the far corner 4 km away: the fit alone asked for
         // 4400 m and every frame drew the whole stage, whatever the quality level said.
@@ -1003,6 +1032,7 @@ mod tests {
         let loaded = Loaded {
             geometry: Drawable { bounds: Some(bounds), ..Drawable::default() },
             start: Some([-1144.4, -27.4, -1420.3]),
+            start_forward: None,
             ..Loaded::default()
         };
         let fitted = loaded.view(FRAMING, f32::INFINITY).expect("a view");
@@ -1061,6 +1091,7 @@ mod tests {
         let loaded = Loaded {
             geometry: Drawable { bounds: Some(bounds), ..Drawable::default() },
             start: Some(start),
+            start_forward: None,
             ..Loaded::default()
         };
         let view = loaded.view(FRAMING, f32::INFINITY).expect("a view");
@@ -1089,6 +1120,7 @@ mod tests {
         let loaded = Loaded {
             geometry: Drawable { bounds: Some(bounds), ..Drawable::default() },
             start: Some([0.0, 0.0, 0.0]),
+            start_forward: None,
             ..Loaded::default()
         };
         let view = loaded.view(FRAMING, f32::INFINITY).expect("a view");
@@ -1102,6 +1134,7 @@ mod tests {
         let loaded = Loaded {
             geometry: Drawable { bounds: Some(bounds), ..Drawable::default() },
             start: Some([f32::NAN, 0.0, 0.0]),
+            start_forward: None,
             ..Loaded::default()
         };
         let view = loaded.view(FRAMING, f32::INFINITY).expect("a view");

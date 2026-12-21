@@ -736,23 +736,41 @@ impl Shell {
     }
 
     /// Uploads the car, once: it stands where the stage's start chunk put it, so its model is the identity.
+    /// The yaw that puts the car's nose along the stage's start heading, or along the stage's -z without one.
+    ///
+    /// The car's nose is its model's -z, which [`render::pose`] turns by `yaw` to `(sin yaw, 0, -cos yaw)`, so the yaw
+    /// for a heading `f` is `atan2(f.x, -f.z)`: 0 for the stage's -z, a quarter turn for +x.
+    fn start_yaw(&self) -> f32 {
+        let Some(forward) = self.stage_loaded.as_ref().and_then(|stage| stage.start_forward) else {
+            return 0.0;
+        };
+        forward[0].atan2(-forward[2])
+    }
+
     fn show_car(&mut self) {
         let (Some(loaded), Some(gpu)) = (self.car_loaded.as_ref(), self.gpu.as_mut()) else { return };
         let Some(scene) = gpu.scene.as_mut() else { return };
         // The stage's start chunk gives the car its place; its rotation is not read yet, so it faces -z.
         let start = self.stage_loaded.as_ref().and_then(|stage| stage.start).unwrap_or([0.0; 3]);
-        let model = render::pose(start, 0.0);
+        let yaw = self.start_yaw();
+        let model = render::pose(start, yaw);
         match scene.set_car(&gpu.device, &loaded.geometry, model) {
             Ok(0) => logging::error("car: no drawable triangles; the stage is drawn without it"),
             Ok(triangles) => {
                 self.car_shown = true;
-                self.driving = Some(crate::drive::Car::at(start, 0.0));
+                self.driving = Some(crate::drive::Car::at(start, yaw));
+                let heading = self.stage_loaded.as_ref().and_then(|stage| stage.start_forward);
                 logging::info(&format!(
-                    "car: {triangles} triangles from {} positions drawn at ({:.1}, {:.1}, {:.1}), facing -z",
+                    "car: {triangles} triangles from {} positions drawn at ({:.1}, {:.1}, {:.1}), facing yaw                      {:.3} rad ({})",
                     loaded.geometry.positions.len(),
                     start[0],
                     start[1],
-                    start[2]
+                    start[2],
+                    yaw,
+                    match heading {
+                        Some(forward) => format!("the start's heading {:.2}, {:.2}, {:.2}", forward[0], forward[1], forward[2]),
+                        None => "no start heading, so the stage's -z".to_owned(),
+                    }
                 ));
             }
             Err(e) => logging::error(&format!("car: {e}")),
@@ -806,6 +824,8 @@ impl Shell {
         if let (Some(car), Some(gpu)) = (self.driving, &self.gpu) {
             if let Some(scene) = &gpu.scene {
                 scene.place_car(render::pose(car.position, car.yaw));
+                let (eye, target) = crate::drive::chase(car.position, car.yaw);
+                scene.chase(Some(stage::View { eye, target, near: 0.15, far: render::draw_distance(gpu.quality) }));
             }
         }
         let status = self.status_line.clone();
@@ -971,11 +991,15 @@ impl Shell {
             self.car_line
         );
         self.status_line = line.clone();
-        logging::info(&format!(
-            "physics: {} steps, cube at (0.00, {:.2}, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0",
-            self.clock.steps(),
-            self.body.height
-        ));
+        // The cube is the stand-in scene. With a stage up it is neither seen nor moved, so its line would only be noise
+        // in the log — and a misleading one: the car is what moves now.
+        if self.stage_loaded.is_none() {
+            logging::info(&format!(
+                "physics: {} steps, cube at (0.00, {:.2}, 0.00) m, camera 7.0 4.5 9.0 -> 0 1 0",
+                self.clock.steps(),
+                self.body.height
+            ));
+        }
         // Not before a frame has been presented: the activity's content view is not ready to take a child until the
         // surface exists, and a throw there poisons the thread's JNI calls for the rest of the run.
         if presented == 0 {

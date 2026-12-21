@@ -24,6 +24,34 @@ pub const MAX_TURN_RATE: f32 = 1.6;
 /// The speed at which a turn is at its tightest: faster than this, a turn opens up, as a real car's does.
 pub const TURN_SPEED: f32 = 6.0;
 
+/// How far behind the car the chase eye sits, in metres.
+pub const CHASE_BEHIND: f32 = 6.5;
+/// How high above the car's own height the chase eye sits, in metres.
+pub const CHASE_ABOVE: f32 = 2.4;
+/// How far ahead of the car the chase view looks, in metres.
+pub const CHASE_AHEAD: f32 = 8.0;
+/// How high above the car's own height the chase view looks, in metres.
+pub const CHASE_LOOK_UP: f32 = 1.0;
+
+/// Where the chase view stands and what it looks at, from the car's place and heading.
+///
+/// Behind the car along its nose, above it, looking ahead of it: the view a driver of the game sees, and the one that
+/// makes the road readable while driving. The car's own nose is [`Car::forward`], so turning the car turns the view.
+pub fn chase(position: [f32; 3], yaw: f32) -> ([f32; 3], [f32; 3]) {
+    let forward = Car::at(position, yaw).forward();
+    let eye = [
+        position[0] - forward[0] * CHASE_BEHIND,
+        position[1] + CHASE_ABOVE,
+        position[2] - forward[2] * CHASE_BEHIND,
+    ];
+    let target = [
+        position[0] + forward[0] * CHASE_AHEAD,
+        position[1] + CHASE_LOOK_UP,
+        position[2] + forward[2] * CHASE_AHEAD,
+    ];
+    (eye, target)
+}
+
 /// Where the car stands and how fast it is going.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Car {
@@ -142,6 +170,20 @@ mod tests {
             car.step(1.0 / 100.0, &Controls::default());
         }
         assert_eq!(car.speed, 0.0, "no input, no speed");
+    }
+
+    #[test]
+    fn the_chase_view_sits_behind_and_above_and_looks_ahead() {
+        let (eye, target) = chase([10.0, 1.0, 20.0], 0.0);
+        // Yaw 0 faces -z, so behind is +z and ahead is -z.
+        assert!(eye[2] > 20.0, "the eye is behind the car: {}", eye[2]);
+        assert!((eye[0] - 10.0).abs() < 0.001, "and straight behind it: {}", eye[0]);
+        assert!(eye[1] > 1.0, "the eye is above the car: {}", eye[1]);
+        assert!(target[2] < 20.0, "the view looks ahead of the car: {}", target[2]);
+        // A quarter turn to the right moves the eye to the car's left and the target to its right.
+        let (eye, target) = chase([0.0, 0.0, 0.0], std::f32::consts::FRAC_PI_2);
+        assert!(eye[0] < 0.0, "the eye follows the turn: {}", eye[0]);
+        assert!(target[0] > 0.0, "and so does the target: {}", target[0]);
     }
 
     #[test]
