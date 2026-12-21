@@ -249,7 +249,7 @@ mod tests {
             car_dir.join("Xsara.sgc"),
             file(&[
                 (sgc::KIND_HELPER, SUBTYPE_HELPER, node_body("car", 1, -1, [0.0; 3])),
-                (sgc::KIND_GEOMETRY, 1, mesh_body(10, 1, [1.0, 0.0, 0.0])),
+                (sgc::KIND_GEOMETRY, 1, mesh_body(10, 1, [1.0, 0.0, 0.0], "external::carpaint")),
             ]),
         )
         .unwrap();
@@ -323,8 +323,8 @@ mod tests {
         b
     }
 
-    /// A mesh body: three vertices on the x axis, one triangle and one face named `external::carpaint`.
-    fn mesh_body(id: i32, parent: i32, translation: [f32; 3]) -> Vec<u8> {
+    /// A mesh body: three vertices on the x axis, one triangle and one face, named `face`.
+    fn mesh_body(id: i32, parent: i32, translation: [f32; 3], face: &str) -> Vec<u8> {
         let mut b = node_body("e_test", id, parent, translation);
         b.extend(f32s(&[-1.0, -1.0, -1.0, 1.0, 1.0, 1.0]));
         b.extend_from_slice(&3i32.to_le_bytes());
@@ -341,7 +341,8 @@ mod tests {
             b.extend_from_slice(&index.to_le_bytes());
         }
         b.extend_from_slice(&1i32.to_le_bytes());
-        b.extend_from_slice(b"external::carpaint\0");
+        b.extend_from_slice(face.as_bytes());
+        b.push(0);
         for word in [1i32, 0, 3, 0] {
             b.extend_from_slice(&word.to_le_bytes());
         }
@@ -359,7 +360,7 @@ mod tests {
         let bytes = file(&[
             (rbr_formats::sgc::KIND_HELPER, SUBTYPE_HELPER, node_body("car", 1, -1, [7.0, 8.0, 9.0])),
             (rbr_formats::sgc::KIND_HELPER, SUBTYPE_HELPER, node_body("wheel_lf", 2, 1, [3.0, 0.0, 0.0])),
-            (rbr_formats::sgc::KIND_GEOMETRY, 1, mesh_body(10, 2, [1.0, 0.0, 0.0])),
+            (rbr_formats::sgc::KIND_GEOMETRY, 1, mesh_body(10, 2, [1.0, 0.0, 0.0], "external::carpaint")),
         ]);
         let elements = sgc::parse(&bytes).expect("a synthetic model parses");
         let drawable = drawable(&elements);
@@ -370,6 +371,22 @@ mod tests {
         assert_eq!(drawable.uvs[1], [1.0, 0.5], "the first uv comes through");
         assert_eq!(drawable.triangles(), 1);
         assert_eq!(drawable.materials, vec![hash("external::carpaint")], "one material for the one face");
+    }
+
+    #[test]
+    fn every_mesh_keeps_its_own_face_as_its_material() {
+        // Two meshes, a face each: the second mesh's material must land on the second mesh's triangle. The combined
+        // material list counts triangles while the index list counts vertices, and reading one as the other left every
+        // mesh after the first without a material — a car in one flat colour.
+        let bytes = file(&[
+            (sgc::KIND_HELPER, SUBTYPE_HELPER, node_body("car", 1, -1, [0.0; 3])),
+            (sgc::KIND_GEOMETRY, 1, mesh_body(10, 1, [0.0; 3], "external::carpaint")),
+            (sgc::KIND_GEOMETRY, 1, mesh_body(11, 1, [1.0, 0.0, 0.0], "external::glass")),
+        ]);
+        let drawable = drawable(&sgc::parse(&bytes).expect("a synthetic model parses"));
+        assert_eq!(drawable.triangles(), 2);
+        assert_eq!(drawable.materials, vec![hash("external::carpaint"), hash("external::glass")]);
+        assert!(!drawable.materials.contains(&u32::MAX), "no triangle is left without a material");
     }
 
     #[test]
