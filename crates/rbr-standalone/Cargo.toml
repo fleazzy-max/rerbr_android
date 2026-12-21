@@ -5,6 +5,10 @@ edition = "2021"
 description = "The standalone Richard Burns Rally 1.02 program (milestone S): the gameplay loop over the pure Rust physics"
 license = "GPL-3.0-or-later"
 
+[lib]
+name = "rbr_standalone"
+path = "src/lib.rs"
+
 [[bin]]
 name = "rbr-standalone"
 path = "src/main.rs"

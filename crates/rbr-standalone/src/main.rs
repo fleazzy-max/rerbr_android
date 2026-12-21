@@ -115,31 +115,19 @@ use rbr_gameplay::control::QuantizedControl;
 use rbr_gameplay::weather::{self, Season};
 use rbr_recording::replay::Replay;
 
-use args::{Args, USAGE};
-use physics::{payload, physical, run_guarded};
-use stage::{stage_data, StageData};
+use rbr_standalone::args::{Args, USAGE};
+use rbr_standalone::{
+    args as args_module, autopilot, boot, car_tests, events_out, headless, live, race, rally, replay_trace,
+    tyre_probe,
+};
+use rbr_standalone::physics::{payload, physical, run_guarded};
+use rbr_standalone::stage::{stage_data, StageData};
 
 /// Counts the allocations for `--boot`'s timing line.
 #[global_allocator]
 static ALLOCATOR: rbr_counters::Counting = rbr_counters::Counting;
 
-mod args;
-mod autopilot;
-mod boot;
-mod car_spec;
-mod car_tests;
-mod events_out;
-mod handles;
-mod headless;
-mod live;
-mod physics;
-mod profile;
-mod race;
-mod rally;
-mod replay_trace;
-mod saves;
-mod stage;
-mod tyre_probe;
+
 
 fn main() -> ExitCode {
     let code = run();
@@ -156,7 +144,7 @@ fn main() -> ExitCode {
 
 #[allow(clippy::redundant_locals)] // the shadow rebinds `args` mutably for `--car-tests`
 fn run() -> ExitCode {
-    let mut args = match args::args() {
+    let mut args = match args_module::args() {
         Ok(a) => a,
         Err(e) => {
             eprintln!("{e}\n{USAGE}");
@@ -201,7 +189,7 @@ fn run() -> ExitCode {
         (None, None, None) => args.car.or_else(|| recording.and_then(|r| race::recorded_word(r, 1))).unwrap_or(0),
     };
     let stage = match stage_data(&data, &args.stage, car) {
-        Ok(stage) => StageData { btb: args.btb.is_some(), ..stage },
+        Ok(stage) => stage.with_btb(args.btb.is_some()),
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::FAILURE;

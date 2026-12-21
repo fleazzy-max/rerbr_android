@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::rc::Rc;
 
-use crate::StageData;
+use crate::stage::StageData;
 use rbr_formats::data::Data;
 use rbr_formats::lsp::{self, Node};
 use rbr_formats::{car_pack, cars, fnc, lbs, markers, rbz, sgc, stage_files, trk};

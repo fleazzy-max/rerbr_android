@@ -41,6 +41,14 @@ pub struct StageData {
     pub(crate) unrolled: Option<(Vec<DriveLineRecord>, Vec<f32>)>,
 }
 
+impl StageData {
+    /// The stage as a BTB one (`--btb`), for a front end that sets the flag after reading it.
+    pub fn with_btb(mut self, btb: bool) -> Self {
+        self.btb = btb;
+        self
+    }
+}
+
 /// The laps of a closed line the autopilot's unrolled copy holds, plus the lap's start once more.
 const AUTOPILOT_LAPS: usize = 3;
 

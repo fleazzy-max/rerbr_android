@@ -1,0 +1,96 @@
+//! The game's own physics (NGP) booted on the phone: what it costs, and whether it steps.
+//!
+//! The app drives with a bicycle model (`drive`), which has no suspension, no grip and no collision. The game's own
+//! physics is the memory image `rbr-standalone`'s boot builds from the install: the desktop program boots it, steps it
+//! and compares every step with a recording, and this is the same code called from the app. What it does here is
+//! measure: how long the boot takes on the phone, how long a step takes, and where the car ends up. A boot that cannot
+//! be built, or a step that panics, is a line in the log rather than a crash, because this runs on a thread of its own.
+
+use std::path::Path;
+use std::time::Instant;
+
+use rbr_formats::data::Data;
+use rbr_gameplay::weather::{self, Draws, Preset, Season};
+use rbr_standalone::boot::Race;
+use rbr_standalone::physics;
+
+/// The steps the probe runs: ten seconds of the game's own step.
+const STEPS: u32 = 600;
+
+/// The exe the boot reads its immutable tables from, in the install's root.
+const EXE: &str = "RichardBurnsRally_1.02.exe";
+
+/// Boots the game's physics for `stage` and `car`, steps it [`STEPS`] times, and says what it cost and where the car
+/// ended up. `tyre` is the race's tyre: `0`-`2` tarmac, `3`-`5` gravel, `6` snow.
+pub fn probe(install: &Path, stage: &str, car: u32, tyre: u32) -> Result<Vec<String>, String> {
+    let exe = install.join(EXE);
+    let data = Data::new(install, exe.exists().then_some(exe));
+    let started = Instant::now();
+    let stage_data = rbr_standalone::stage::stage_data(&data, stage, car)?;
+    let read_ms = started.elapsed().as_millis();
+
+    let season = Season::load();
+    let weather = weather::quick_race(&season, stage_data.number, Preset::Good, Draws { row: None, wear: 0 })?;
+    let race = Race::quick_race(stage_data.number, car, tyre, weather, install.join("Physics").join("physics.rbz"));
+
+    let started = Instant::now();
+    let (playback, _image) = physics::boot_playback(&data, &stage_data, stage, &race, false)?;
+    let boot_ms = started.elapsed().as_millis();
+    let start = rbr_physics::step::read::car_pose(&playback.runner).position;
+
+    let started = Instant::now();
+    for _ in 0..STEPS {
+        playback.step(None, 1);
+    }
+    let step_ms = started.elapsed().as_secs_f64() * 1000.0 / f64::from(STEPS);
+    let end = rbr_physics::step::read::car_pose(&playback.runner).position;
+
+    let finite = |p: [f32; 3]| p.iter().all(|v| v.is_finite());
+    Ok(vec![
+        format!(
+            "the game's physics booted: map {} ({}), car {car}, tyre {tyre}; the stage read in {read_ms} ms, the boot \
+             in {boot_ms} ms",
+            stage_data.number, stage
+        ),
+        format!(
+            "stepped {STEPS} times: {step_ms:.2} ms a step, so {:.1} steps a second on one thread; a 30 FPS frame has \
+             33 ms",
+            1000.0 / step_ms.max(0.001)
+        ),
+        format!(
+            "the car sits at ({:.2}, {:.2}, {:.2}) and ended at ({:.2}, {:.2}, {:.2}){}",
+            start[0],
+            start[1],
+            start[2],
+            end[0],
+            end[1],
+            end[2],
+            if finite(start) && finite(end) { "" } else { " - NOT FINITE, the boot did not settle" }
+        ),
+    ])
+}
+
+/// Boots and steps the game's physics on a thread of its own, with a panic or a failed boot as a line in the log.
+///
+/// The boot wants more stack than a thread's default, so this goes through the standalone's own guard. Nothing is
+/// waited for: the app keeps drawing while the phone works out whether it can run the game's physics at all.
+#[cfg(target_os = "android")]
+pub fn start(install: std::path::PathBuf, stage: String, car: u32, tyre: u32) {
+    let spawned = std::thread::Builder::new().name("ngp-probe".to_owned()).spawn(move || {
+        crate::logging::info(&format!(
+            "physics: booting the game's own physics for {stage} (car {car}, tyre {tyre}); the car is still driven by \
+             the app's own model, this only measures the boot"
+        ));
+        match physics::run_guarded("the game's physics", move || probe(&install, &stage, car, tyre)) {
+            Ok(lines) => {
+                for line in lines {
+                    crate::logging::info(&format!("physics: {line}"));
+                }
+            }
+            Err(e) => crate::logging::error(&format!("physics: {e}")),
+        }
+    });
+    if let Err(e) = spawned {
+        crate::logging::error(&format!("physics: no thread for the probe: {e}"));
+    }
+}

@@ -26,6 +26,8 @@ mod perf;
 #[cfg(any(target_os = "android", test))]
 mod quality;
 #[cfg(any(target_os = "android", test))]
+mod physics_probe;
+#[cfg(any(target_os = "android", test))]
 mod render;
 #[cfg(any(target_os = "android", test))]
 mod terrain;

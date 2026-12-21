@@ -30,6 +30,9 @@ const PICKED: &str = "picked_folder.txt";
 
 /// The colour the screen clears to when nothing is touched (a dark red, so that a black screen is never mistaken for
 /// a frame).
+/// The tyre the physics probe races on: tarmac (`0`-`2` tarmac, `3`-`5` gravel, `6` snow). The boot only needs one.
+const PROBE_TYRE: u32 = 0;
+
 const CLEAR: wgpu::Color = wgpu::Color { r: 0.12, g: 0.02, b: 0.03, a: 1.0 };
 
 /// What the controls make the screen show, until the launcher and the game draw: the steering strip brightens to the
@@ -232,6 +235,10 @@ struct Shell {
     ground_logged: bool,
     /// How far the car's origin stands above the ground it rests on, from the model's own lowest point.
     car_lift: f32,
+    /// The stage's name in the game's lists (`track-10_O`), which the game's physics boots by.
+    stage_id: Option<String>,
+    /// Set once the game's physics has been handed the stage and the car: it is measured once, not every load.
+    probed: bool,
     /// The stage camera's distance multiplier (`stage_camera` in `settings.txt`), read at every start.
     stage_camera: f32,
     /// The stage whose files read (`track-4_E`) and the install root it was read under. The texture archive and the
@@ -656,10 +663,12 @@ impl Shell {
             self.stage_install = Some(stage.install.clone());
             self.stage_line = format!("stage: {} - {}", crate::text::plain(&summary.file), summary.counts());
             logging::info(&format!("stage line: {}", self.stage_line));
+            self.stage_id = stage.winner.as_ref().map(|(id, _)| id.clone());
             self.stage_loaded = Some(stage.winner.map(|(_, loaded)| loaded).unwrap_or_default());
             self.stage_shown = false;
             self.terrain = stage.terrain;
             self.ground_logged = false;
+            self.probed = false;
             self.stage_textures = crate::textures::Loaded::default();
         } else {
             logging::error("stage: none of the first stages in the list could be read");
@@ -673,6 +682,7 @@ impl Shell {
         if self.gpu.is_some() {
             self.show_stage();
         }
+        self.start_probe();
     }
 
     /// The car has been read: say what it is, and draw it where the stage put it.
@@ -759,6 +769,21 @@ impl Shell {
     }
 
     /// Uploads the car, once: it stands where the stage's start chunk put it, facing the heading that chunk gives it.
+    /// Boots the game's own physics once, on a thread of its own, for the stage and car in play: what APK 2 answers is
+    /// whether it boots on this phone and what a step costs. The car keeps being driven by `drive` either way.
+    fn start_probe(&mut self) {
+        if self.probed {
+            return;
+        }
+        let (Some(install), Some(stage), Some(car)) =
+            (self.stage_install.clone(), self.stage_id.clone(), self.car_loaded.as_ref())
+        else {
+            return;
+        };
+        self.probed = true;
+        crate::physics_probe::start(install, stage, car.index as u32, PROBE_TYRE);
+    }
+
     /// Whether the scene already holds the car: a rebuilt scene holds nothing until it is uploaded again.
     fn car_on_scene(&self) -> bool {
         self.gpu.as_ref().and_then(|gpu| gpu.scene.as_ref()).is_some_and(|scene| scene.has_car())

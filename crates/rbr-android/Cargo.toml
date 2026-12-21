@@ -19,6 +19,10 @@ bytemuck = { version = "1", features = ["derive"] }
 rbr-formats = { path = "../rbr-formats" }
 # The game's physics, in process: an Android app cannot start the standalone binary as a child.
 rbr-physics = { path = "../rbr-physics" }
+rbr-gameplay = { path = "../rbr-gameplay" }
+# The desktop program's library half: the boot, the stage reading and the step, so the app boots the game's physics
+# with the same code the desktop program does rather than a copy of it.
+rbr-standalone = { path = "../rbr-standalone" }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }

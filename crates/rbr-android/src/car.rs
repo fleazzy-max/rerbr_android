@@ -29,6 +29,8 @@ pub const PICTURE_SIDE: u32 = 512;
 pub struct Loaded {
     /// The `Cars.ini` file name that was loaded (`impreza.sgc`).
     pub name: String,
+    /// The `NN` of its `[CarNN]`, which the game's physics names the car by.
+    pub index: usize,
     pub geometry: Drawable,
     /// Meshes the model holds, for the log: a car is many parts, not one.
     pub meshes: usize,
@@ -55,7 +57,7 @@ pub fn probe(install: &std::path::Path, name: &str) -> Result<Loaded, String> {
     let meshes = elements.iter().filter(|element| matches!(element, sgc::Element::Mesh(_))).count();
     let (pictures, picture_notes) = pictures(install, &entry, &elements);
     let lift = lift(&geometry);
-    Ok(Loaded { name: name.to_owned(), geometry, meshes, pictures, picture_notes, lift })
+    Ok(Loaded { name: name.to_owned(), index: entry.index, geometry, meshes, pictures, picture_notes, lift })
 }
 
 /// The `Cars.ini` entry of car `name`, matched on its file name ignoring case.
