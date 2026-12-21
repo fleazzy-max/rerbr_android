@@ -6,11 +6,22 @@
 //! (`sgc::chained_worlds`), so the vertices come out in the car's model space, which is where the renderer's model
 //! matrix puts them.
 //!
-//! The desktop's `rbr_render::car::load` does more (shaders, damage, lamps, textures); none of it is needed to show a
-//! car standing on a stage, and depending on the renderer would drag its sound and window stack into the APK.
+//! The car's pictures are the ones its material sections name: `<car>.ini` gives each face its material, and
+//! `<car>_shaders.ini` names that material's diffuse bitmap (`car_parts`), which is read, decoded and downscaled the way
+//! the stage's pictures are.
+//!
+//! The desktop's `rbr_render::car::load` does more (specular, damage, lamps, dirt); none of it is needed to show a car
+//! standing on a stage, and depending on the renderer would drag its sound and window stack into the APK.
 
 use crate::stage::Drawable;
-use rbr_formats::sgc;
+use rbr_formats::cars::CarEntry;
+use rbr_formats::{car_parts, ini, sgc};
+use std::collections::HashMap;
+use std::path::Path;
+
+/// The largest side a car's picture is uploaded at, in texels. The A04e holds 4096, but a livery at that side is 20 MiB
+/// and the stage's pictures are in memory too; at 1024 a car's whole paint set costs a few MiB.
+pub const PICTURE_SIDE: u32 = 1024;
 
 /// A car read and kept: what it is, and the triangles to draw.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -20,6 +31,10 @@ pub struct Loaded {
     pub geometry: Drawable,
     /// Meshes the model holds, for the log: a car is many parts, not one.
     pub meshes: usize,
+    /// The car's pictures, by the material number its triangles carry.
+    pub pictures: HashMap<u32, crate::textures::Texture>,
+    /// What the picture reading left out, one line each, for the log.
+    pub picture_notes: Vec<String>,
 }
 
 /// Reads car `name` (its `.sgc` file's name, matched ignoring case) from `install`.
@@ -27,26 +42,96 @@ pub struct Loaded {
 /// The vertices stay in the car's model space: the scene's model matrix places the car on the stage, and moves it when
 /// it drives.
 pub fn probe(install: &std::path::Path, name: &str) -> Result<Loaded, String> {
-    let path = model_file(install, name)?;
+    let entry = entry(install, name)?;
+    let path = rbr_formats::cars::resolve(install, &entry.file_name)
+        .ok_or_else(|| format!("{}: not under {}", entry.file_name, install.display()))?;
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let elements = sgc::parse(&bytes).map_err(|e| format!("sgc::parse on {}: {e}", path.display()))?;
     let geometry = drawable(&elements);
     let meshes = elements.iter().filter(|element| matches!(element, sgc::Element::Mesh(_))).count();
-    Ok(Loaded { name: name.to_owned(), geometry, meshes })
+    let (pictures, picture_notes) = pictures(install, &entry, &elements);
+    Ok(Loaded { name: name.to_owned(), geometry, meshes, pictures, picture_notes })
 }
 
-/// The `.sgc` of car `name`: the `Cars.ini` entry whose file name is `name`, resolved ignoring case.
-fn model_file(install: &std::path::Path, name: &str) -> Result<std::path::PathBuf, String> {
+/// The `Cars.ini` entry of car `name`, matched on its file name ignoring case.
+fn entry(install: &Path, name: &str) -> Result<CarEntry, String> {
     let ini = rbr_formats::cars::resolve(install, "Cars\\Cars.ini")
         .ok_or_else(|| format!("Cars\\Cars.ini: not under {}", install.display()))?;
     let text = std::fs::read_to_string(&ini).map_err(|e| format!("{}: {e}", ini.display()))?;
     let entries = rbr_formats::cars::parse(&text).map_err(|e| format!("{}: {e}", ini.display()))?;
-    let entry = entries
-        .iter()
+    entries
+        .into_iter()
         .find(|entry| names(&entry.file_name, name))
-        .ok_or_else(|| format!("{name}: no Cars.ini entry names it ({} cars there)", entries.len()))?;
-    rbr_formats::cars::resolve(install, &entry.file_name)
-        .ok_or_else(|| format!("{}: not under {}", entry.file_name, install.display()))
+        .ok_or_else(|| format!("{name}: no Cars.ini entry names it"))
+}
+
+/// The car's pictures, by the material number its triangles carry, and a line for each one that was not read.
+///
+/// The car's `.ini` gives each face its material class (`FaceBlock<N>_Material` of the part section named after the
+/// mesh), and `<car>_shaders.ini` names that material's diffuse bitmap through its texture set. A face whose material
+/// names no picture, or whose picture cannot be read, keeps the material's tint.
+fn pictures(
+    install: &Path,
+    entry: &CarEntry,
+    elements: &[sgc::Element],
+) -> (HashMap<u32, crate::textures::Texture>, Vec<String>) {
+    let parts = read_ini(install, &entry.ini_file);
+    let shaders = read_ini(install, &entry.shader_file);
+    let mut pictures = HashMap::new();
+    let mut notes = Vec::new();
+    for (material, dos_path) in picture_paths(elements, &parts, &shaders) {
+        if pictures.contains_key(&material) {
+            continue;
+        }
+        match picture(install, &dos_path) {
+            Some(texture) => {
+                pictures.insert(material, texture);
+            }
+            None => notes.push(format!("{dos_path}: not read")),
+        }
+    }
+    (pictures, notes)
+}
+
+/// The picture each face's material names, as (the material number its triangles carry, its DOS path).
+///
+/// A mesh's part is the `<car>.ini` section named after its node, and its faces' materials are that part's face blocks
+/// in face order. Faces past the part's blocks, and meshes with no part, name nothing: they keep their tint.
+fn picture_paths(
+    elements: &[sgc::Element],
+    parts: &[ini::Section],
+    shaders: &[ini::Section],
+) -> Vec<(u32, String)> {
+    let mut paths = Vec::new();
+    for element in elements {
+        let sgc::Element::Mesh(mesh) = element else { continue };
+        let Some(part) = car_parts::section(parts, &mesh.node.name) else { continue };
+        let blocks = car_parts::face_blocks(part);
+        for (index, face) in mesh.faces.iter().enumerate() {
+            let material = blocks.get(index).map_or(face.name.as_str(), |block| block.material.as_str());
+            if let Some(path) = car_parts::diffuse_path(shaders, material) {
+                paths.push((hash(&face.name), path.to_owned()));
+            }
+        }
+    }
+    paths
+}
+
+/// The ini sections of a car file in the install, or none when it cannot be read: a car without them is drawn tinted.
+fn read_ini(install: &Path, dos_path: &str) -> Vec<ini::Section> {
+    rbr_formats::cars::resolve(install, dos_path)
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| ini::parse(&text).ok())
+        .unwrap_or_default()
+}
+
+/// A picture read, decoded, downscaled to [`PICTURE_SIDE`] and mipmapped, or `None` when it cannot be.
+fn picture(install: &Path, dos_path: &str) -> Option<crate::textures::Texture> {
+    let path = rbr_formats::cars::resolve(install, dos_path)?;
+    let bytes = std::fs::read(path).ok()?;
+    let (width, height, pixels) = crate::textures::decode(&bytes).ok()?;
+    let (width, height, pixels) = crate::textures::downscale_to(width, height, pixels, PICTURE_SIDE);
+    Some(crate::textures::Texture { width, height, levels: crate::textures::mips(width, height, pixels) })
 }
 
 /// Whether `Cars.ini`'s `file_name` is the car asked for: the whole DOS path when the name has one (the game's list
@@ -371,6 +456,34 @@ mod tests {
         assert_eq!(drawable.uvs[1], [1.0, 0.5], "the first uv comes through");
         assert_eq!(drawable.triangles(), 1);
         assert_eq!(drawable.materials, vec![hash("external::carpaint")], "one material for the one face");
+    }
+
+    #[test]
+    fn a_face_finds_its_material_and_the_material_its_picture() {
+        // The car's own `.ini` names each face's material class, and the shaders file names that material's bitmap
+        // through the texture set. The material number here is the face's, the one its triangles carry.
+        let bytes = file(&[
+            (sgc::KIND_HELPER, SUBTYPE_HELPER, node_body("e_body", 1, -1, [0.0; 3])),
+            (sgc::KIND_GEOMETRY, 1, mesh_body(10, 1, [0.0; 3], "external::carpaint")),
+        ]);
+        let elements = sgc::parse(&bytes).expect("a synthetic model parses");
+        let parts = ini::parse(
+            "[e_body]\nFaceBlock0_Shader = CarPaint\nFaceBlock0_Material = external::carpaint\n",
+        )
+        .expect("a part section");
+        let shaders = ini::parse(
+            "[TextureSets]\nTextureSet0 = TSX\n\n[TSX]\nbody.dds = cars\\xsara\\textures\\body.dds\n\n\
+             [external::carpaint_diffuse_bitmap]\nFilename = body.dds\n",
+        )
+        .expect("a shaders file");
+        let paths = picture_paths(&elements, &parts, &shaders);
+        assert_eq!(
+            paths,
+            vec![(hash("external::carpaint"), "cars\\xsara\\textures\\body.dds".to_owned())],
+            "the face's material names its diffuse bitmap"
+        );
+        // A model whose mesh has no part section names nothing, so it keeps its tint rather than a wrong picture.
+        assert!(picture_paths(&elements, &[], &shaders).is_empty(), "no part, no picture");
     }
 
     #[test]

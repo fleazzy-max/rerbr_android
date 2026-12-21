@@ -755,11 +755,21 @@ impl Shell {
         let (Some(loaded), Some(gpu)) = (self.car_loaded.as_ref(), self.gpu.as_mut()) else { return };
         let Some(scene) = gpu.scene.as_mut() else { return };
         let model = render::pose(start, yaw);
-        match scene.set_car(&gpu.device, &loaded.geometry, model) {
+        match scene.set_car(&gpu.device, &gpu.queue, &loaded.geometry, model, &loaded.pictures) {
             Ok(0) => logging::error("car: no drawable triangles; the stage is drawn without it"),
             Ok(triangles) => {
                 self.car_shown = true;
                 self.driving = Some(crate::drive::Car::at(start, yaw));
+                logging::info(&format!(
+                    "car: {} pictures ({} MiB){}",
+                    loaded.pictures.len(),
+                    loaded.pictures.values().map(|picture| picture.bytes()).sum::<usize>() / (1024 * 1024),
+                    if loaded.picture_notes.is_empty() {
+                        String::new()
+                    } else {
+                        format!("; not read: {}", loaded.picture_notes.join("; "))
+                    }
+                ));
                 logging::info(&format!(
                     "car: {triangles} triangles from {} positions drawn at ({:.1}, {:.1}, {:.1}), facing yaw {:.3} rad ({})",
                     loaded.geometry.positions.len(),

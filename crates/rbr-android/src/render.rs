@@ -261,6 +261,8 @@ struct CarMesh {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
+    /// One per material run in the index buffer: its picture's bind group and the range to draw.
+    batches: Vec<Batch>,
 }
 
 /// The 128 bytes a camera uniform holds: the view and the model, column-major.
@@ -720,7 +722,7 @@ impl Scene {
             contents: bytemuck::cast_slice(indices),
             usage: wgpu::BufferUsages::INDEX,
         });
-        let batches = self.batches(device, queue, &geometry.materials, textures);
+        let batches = self.batches(device, queue, &geometry.materials, &textures.textures);
         self.stage = Some(StageMesh {
             vertices: vertex_buffer,
             indices: index_buffer,
@@ -740,13 +742,13 @@ impl Scene {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         materials: &[u32],
-        textures: &crate::textures::Loaded,
+        textures: &std::collections::HashMap<u32, crate::textures::Texture>,
     ) -> Vec<Batch> {
-        runs(materials, |material| textures.textures.contains_key(&material))
+        runs(materials, |material| textures.contains_key(&material))
             .into_iter()
             .map(|(key, first, count)| {
                 let group = key
-                    .and_then(|material| textures.textures.get(&material))
+                    .and_then(|material| textures.get(&material))
                     .and_then(|texture| material_group(device, queue, &self.material_layout, &self.sampler, texture))
                     .unwrap_or_else(|| self.white.clone());
                 Batch { group, first, count }
@@ -928,11 +930,18 @@ impl Scene {
         // The car last, over the stage, with its own uniform: the only mesh that moves.
         if let Some(car) = &self.car {
             pass.set_bind_group(0, &self.car_group, &[]);
-            pass.set_bind_group(1, &self.white, &[]);
             pass.set_vertex_buffer(0, car.vertices.slice(..));
             pass.set_index_buffer(car.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..car.index_count, 0, 0..1);
-            submitted += car.index_count / 3;
+            if car.batches.is_empty() {
+                pass.set_bind_group(1, &self.white, &[]);
+                pass.draw_indexed(0..car.index_count, 0, 0..1);
+                submitted += car.index_count / 3;
+            }
+            for batch in &car.batches {
+                pass.set_bind_group(1, &batch.group, &[]);
+                pass.draw_indexed(batch.first..batch.first + batch.count, 0, 0..1);
+                submitted += batch.count / 3;
+            }
         }
         self.submitted.set(submitted);
     }
@@ -941,15 +950,24 @@ impl Scene {
     pub fn set_car(
         &mut self,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         geometry: &stage::Drawable,
         model: Mat4,
+        pictures: &std::collections::HashMap<u32, crate::textures::Texture>,
     ) -> Result<usize, String> {
         use wgpu::util::DeviceExt;
         let triangles = geometry.triangles();
         if triangles == 0 || geometry.positions.is_empty() {
             return Ok(0);
         }
-        let vertices = stage_vertices(&geometry.positions, &geometry.uvs, &geometry.indices, &geometry.materials);
+        // A face with a picture is lit only: the picture is its colour. A face without one keeps the material's tint.
+        let vertices = vertices_shaded(&geometry.positions, &geometry.uvs, &geometry.indices, &geometry.materials, |normal, material| {
+            if pictures.contains_key(&material) {
+                shade_picture(normal)
+            } else {
+                shade(normal, material)
+            }
+        });
         let indices = &geometry.indices[..triangles * 3];
         let vertex_bytes = (vertices.len() * std::mem::size_of::<Vertex>()) as u64;
         let index_bytes = (indices.len() * std::mem::size_of::<u32>()) as u64;
@@ -967,7 +985,8 @@ impl Scene {
             contents: bytemuck::cast_slice(indices),
             usage: wgpu::BufferUsages::INDEX,
         });
-        self.car = Some(CarMesh { vertices, indices: index_buffer, index_count: (triangles * 3) as u32 });
+        let batches = self.batches(device, queue, &geometry.materials, pictures);
+        self.car = Some(CarMesh { vertices, indices: index_buffer, index_count: (triangles * 3) as u32, batches });
         self.car_model.set(model);
         Ok(triangles)
     }
@@ -1174,6 +1193,17 @@ fn runs(materials: &[u32], textured: impl Fn(u32) -> bool) -> Vec<(Option<u32>, 
 }
 
 fn stage_vertices(positions: &[[f32; 3]], uvs: &[[f32; 2]], indices: &[u32], materials: &[u32]) -> Vec<Vertex> {
+    vertices_shaded(positions, uvs, indices, materials, shade)
+}
+
+/// The stage's vertices, with the colour of each taken from `shade` instead of the stage's tint.
+fn vertices_shaded(
+    positions: &[[f32; 3]],
+    uvs: &[[f32; 2]],
+    indices: &[u32],
+    materials: &[u32],
+    shade: impl Fn([f32; 3], u32) -> [f32; 3],
+) -> Vec<Vertex> {
     // A vertex shared by two materials keeps the first one's tint: surfaces are separate meshes in practice, and a
     // seam is a shade, not a fault.
     let mut tints = vec![u32::MAX; positions.len()];
@@ -1204,7 +1234,7 @@ fn stage_vertices(positions: &[[f32; 3]], uvs: &[[f32; 2]], indices: &[u32], mat
         .enumerate()
         .map(|(index, ((position, normal), material))| Vertex {
             position: *position,
-            colour: shade(normal, material),
+            colour: shade(*normal, *material),
             uv: uvs.get(index).copied().unwrap_or([0.0, 0.0]),
         })
         .collect()
@@ -1213,16 +1243,28 @@ fn stage_vertices(positions: &[[f32; 3]], uvs: &[[f32; 2]], indices: &[u32], mat
 /// The stage's grey, darker where the face turns away from [`SUN`]; never black, so an unlit face still reads.
 fn shade(normal: [f32; 3], material: u32) -> [f32; 3] {
     let base = tint(material);
+    let value = lit(normal);
+    [base[0] * value, base[1] * value, base[2] * value]
+}
+
+/// The light a face gets, 0.3 to 1.0 of full.
+fn lit(normal: [f32; 3]) -> f32 {
     let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
     let sun = (SUN[0] * SUN[0] + SUN[1] * SUN[1] + SUN[2] * SUN[2]).sqrt();
     if !(length > 0.0) || !length.is_finite() || !sun.is_finite() || sun == 0.0 {
-        return base;
+        return 1.0;
     }
     let unit = [normal[0] / length, normal[1] / length, normal[2] / length];
     // The absolute dot: a stage's winding is not reliable, so a face is lit from whichever side it is seen.
     let lambert = ((unit[0] * SUN[0] + unit[1] * SUN[1] + unit[2] * SUN[2]) / sun).abs();
-    let value = 0.30 + 0.70 * lambert;
-    [base[0] * value, base[1] * value, base[2] * value]
+    0.30 + 0.70 * lambert
+}
+
+/// A face with a picture of its own: the picture carries the colour, so the vertex is the light alone. Multiplying a
+/// livery by the stage's grey would make every car a dark one.
+fn shade_picture(normal: [f32; 3]) -> [f32; 3] {
+    let value = lit(normal);
+    [value, value, value]
 }
 
 /// The colour a material id stands for: the stage grey moved a little per id, so two materials differ by more than a

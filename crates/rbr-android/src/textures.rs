@@ -216,8 +216,14 @@ fn dxt_alpha_interpolated(block: &[u8], out: &mut [u8]) {
 }
 
 /// `pixels` halved until neither side is past [`MAX_SIDE`], by averaging each 2×2 block.
-pub fn downscale(mut width: u32, mut height: u32, mut pixels: Vec<u8>) -> (u32, u32, Vec<u8>) {
-    while width.max(height) > MAX_SIDE {
+pub fn downscale(width: u32, height: u32, pixels: Vec<u8>) -> (u32, u32, Vec<u8>) {
+    downscale_to(width, height, pixels, MAX_SIDE)
+}
+
+/// `pixels` halved until neither side is past `side`: a car's livery is read at a smaller side than a stage's pictures,
+/// because the car is metres away and the phone has the stage in memory already.
+pub fn downscale_to(mut width: u32, mut height: u32, mut pixels: Vec<u8>, side: u32) -> (u32, u32, Vec<u8>) {
+    while width.max(height) > side {
         let (w, h) = ((width / 2).max(1), (height / 2).max(1));
         let mut out = Vec::with_capacity(w as usize * h as usize * 4);
         for y in 0..h {
