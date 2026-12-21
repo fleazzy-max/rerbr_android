@@ -223,6 +223,15 @@ struct Shell {
     stage_line: String,
     /// The stage's triangles and start, once one has been read: the scene uploads them when it is built.
     stage_loaded: Option<stage::Loaded>,
+    /// The stage's surface, for the car to stand on: built off the render thread with the stage.
+    terrain: Option<crate::terrain::Field>,
+    /// The stage's pictures, kept so a rebuilt scene gets them back: the GPU is thrown away when the app is suspended,
+    /// the pictures are not.
+    stage_textures: crate::textures::Loaded,
+    /// Said once: the height the car was first found standing on.
+    ground_logged: bool,
+    /// How far the car's origin stands above the ground it rests on, from the model's own lowest point.
+    car_lift: f32,
     /// The stage camera's distance multiplier (`stage_camera` in `settings.txt`), read at every start.
     stage_camera: f32,
     /// The stage whose files read (`track-4_E`) and the install root it was read under. The texture archive and the
@@ -246,7 +255,6 @@ struct Shell {
     /// Where the car is and how fast it is going, once it has been put on the stage.
     driving: Option<crate::drive::Car>,
     car_line: String,
-    car_shown: bool,
     stage_key: Option<String>,
     stage_install: Option<std::path::PathBuf>,
     /// The log a failure points at.
@@ -650,6 +658,9 @@ impl Shell {
             logging::info(&format!("stage line: {}", self.stage_line));
             self.stage_loaded = Some(stage.winner.map(|(_, loaded)| loaded).unwrap_or_default());
             self.stage_shown = false;
+            self.terrain = stage.terrain;
+            self.ground_logged = false;
+            self.stage_textures = crate::textures::Loaded::default();
         } else {
             logging::error("stage: none of the first stages in the list could be read");
             self.stage_line = stage
@@ -660,7 +671,7 @@ impl Shell {
         }
         self.lists = Some(stage.lists);
         if self.gpu.is_some() {
-            self.show_stage(&crate::textures::Loaded::default());
+            self.show_stage();
         }
     }
 
@@ -679,8 +690,8 @@ impl Shell {
             crate::text::plain(&car.name),
             geometry.triangles()
         );
+        self.car_lift = car.loaded.lift;
         self.car_loaded = Some(car.loaded);
-        self.car_shown = false;
         if self.gpu.is_some() {
             self.show_car();
         }
@@ -696,21 +707,22 @@ impl Shell {
         for line in &textures.loaded.skipped {
             logging::info(&format!("textures: {line}"));
         }
+        self.stage_textures = textures.loaded;
         self.stage_line =
-            format!("{} - {} of {} textures", self.stage_line, textures.loaded.loaded, textures.materials);
+            format!("{} - {} of {} textures", self.stage_line, self.stage_textures.loaded, textures.materials);
         logging::info(&format!("stage line: {}", self.stage_line));
         if self.gpu.is_some() {
-            self.show_stage(&textures.loaded);
+            self.show_stage();
         }
     }
 
     /// Uploads the stage, or the stage's pictures, to the scene that is already on the screen.
-    fn show_stage(&mut self, textures: &crate::textures::Loaded) {
+    fn show_stage(&mut self) {
         let (Some(loaded), Some(gpu)) = (self.stage_loaded.as_ref(), self.gpu.as_mut()) else { return };
         let Some(scene) = gpu.scene.as_mut() else { return };
         let far_limit = render::draw_distance(gpu.quality);
         let Some(view) = loaded.view(self.stage_camera, far_limit) else { return };
-        match scene.set_stage(&gpu.device, &gpu.queue, &loaded.geometry, textures, view) {
+        match scene.set_stage(&gpu.device, &gpu.queue, &loaded.geometry, &self.stage_textures, view) {
             Ok(0) => logging::error("stage: no drawable triangles or no finite box to frame; the ground and cube stay"),
             Ok(triangles) => {
                 self.stage_shown = true;
@@ -730,7 +742,7 @@ impl Shell {
             }
             Err(e) => logging::error(&format!("stage: {e}; the ground and cube stay as the fallback")),
         }
-        if self.car_loaded.is_some() && !self.car_shown {
+        if self.car_loaded.is_some() && !self.car_on_scene() {
             self.show_car();
         }
     }
@@ -747,19 +759,48 @@ impl Shell {
     }
 
     /// Uploads the car, once: it stands where the stage's start chunk put it, facing the heading that chunk gives it.
+    /// Whether the scene already holds the car: a rebuilt scene holds nothing until it is uploaded again.
+    fn car_on_scene(&self) -> bool {
+        self.gpu.as_ref().and_then(|gpu| gpu.scene.as_ref()).is_some_and(|scene| scene.has_car())
+    }
+
+    /// The car's place and the surface's normal under it: its height from the stage's surface, its tilt from the
+    /// surface's slope. A car with no surface under it keeps the height the stage's start gave it.
+    fn on_ground(&self, car: &crate::drive::Car) -> ([f32; 3], [f32; 3]) {
+        let Some(field) = &self.terrain else { return (car.position, [0.0, 1.0, 0.0]) };
+        match field.at(car.position[0], car.position[2], car.position[1]) {
+            Some((height, normal)) => ([car.position[0], height + self.car_lift, car.position[2]], normal),
+            None => (car.position, [0.0, 1.0, 0.0]),
+        }
+    }
+
+    /// The car's model matrix: its pose on the surface under it, or the start's place while nothing drives it.
+    fn car_model(&self) -> render::Mat4 {
+        match self.driving {
+            Some(car) => {
+                let (place, normal) = self.on_ground(&car);
+                render::pose_on(place, car.yaw, normal)
+            }
+            None => render::pose(self.stage_loaded.as_ref().and_then(|stage| stage.start).unwrap_or([0.0; 3]), self.start_yaw()),
+        }
+    }
+
     fn show_car(&mut self) {
         // Read before the GPU borrow: the yaw needs the whole of `self`, and the borrow needs `self.gpu`.
         let yaw = self.start_yaw();
         let start = self.stage_loaded.as_ref().and_then(|stage| stage.start).unwrap_or([0.0; 3]);
         let heading = self.stage_loaded.as_ref().and_then(|stage| stage.start_forward);
+        // The surface's height from the first frame, so the car does not start a metre above or below the road.
+        let mut car = crate::drive::Car::at(start, yaw);
+        let (place, normal) = self.on_ground(&car);
+        car.position = place;
+        let model = render::pose_on(place, yaw, normal);
         let (Some(loaded), Some(gpu)) = (self.car_loaded.as_ref(), self.gpu.as_mut()) else { return };
         let Some(scene) = gpu.scene.as_mut() else { return };
-        let model = render::pose(start, yaw);
         match scene.set_car(&gpu.device, &gpu.queue, &loaded.geometry, model, &loaded.pictures) {
             Ok(0) => logging::error("car: no drawable triangles; the stage is drawn without it"),
             Ok(triangles) => {
-                self.car_shown = true;
-                self.driving = Some(crate::drive::Car::at(start, yaw));
+                self.driving = Some(car);
                 logging::info(&format!(
                     "car: {} pictures ({} MiB){}",
                     loaded.pictures.len(),
@@ -831,9 +872,10 @@ impl Shell {
         self.poll_loading();
         self.advance_physics(Instant::now());
         let cube_height = self.body.height;
+        let car_model = self.car_model();
         if let (Some(car), Some(gpu)) = (self.driving, &self.gpu) {
             if let Some(scene) = &gpu.scene {
-                scene.place_car(render::pose(car.position, car.yaw));
+                scene.place_car(car_model);
                 let (eye, target) = crate::drive::chase(car.position, car.yaw);
                 scene.chase(Some(stage::View { eye, target, near: 0.15, far: render::draw_distance(gpu.quality) }));
             }
@@ -877,6 +919,8 @@ impl Shell {
                 .stage_loaded
                 .as_ref()
                 .and_then(|loaded| loaded.view(self.stage_camera, far_limit).map(|view| (loaded, view)));
+            let textures = &self.stage_textures;
+            let car = self.car_loaded.as_ref().map(|loaded| (loaded, car_model));
             let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut scene = render::Scene::new(
                     &gpu.device,
@@ -887,10 +931,9 @@ impl Shell {
                     render::draw_distance(gpu.quality),
                 );
                 if let Some((loaded, view)) = stage {
-                    // Nothing is read from the archives before the first frame: the stage goes up tinted, and the
-                    // pictures follow on the frame after it (see `load_textures`).
-                    let textures = crate::textures::Loaded::default();
-                    match scene.set_stage(&gpu.device, &gpu.queue, &loaded.geometry, &textures, view) {
+                    // A scene rebuilt after the app was suspended gets the pictures back too: they were read once, and
+                    // they outlive the GPU.
+                    match scene.set_stage(&gpu.device, &gpu.queue, &loaded.geometry, textures, view) {
                         Ok(0) => logging::error(
                             "stage: no drawable triangles or no finite box to frame; the ground and cube stay as the \
                              fallback",
@@ -909,6 +952,14 @@ impl Shell {
                             view.far
                         )),
                         Err(e) => logging::error(&format!("stage: {e}; the ground and cube stay as the fallback")),
+                    }
+                }
+                if let Some((loaded, model)) = car {
+                    // The car too: a suspended app comes back with its scene empty, and the car must be on it.
+                    match scene.set_car(&gpu.device, &gpu.queue, &loaded.geometry, model, &loaded.pictures) {
+                        Ok(0) => logging::error("car: no drawable triangles after the scene was rebuilt"),
+                        Ok(_) => logging::info("car: uploaded again into the rebuilt scene"),
+                        Err(e) => logging::error(&format!("car: after the scene was rebuilt: {e}")),
                     }
                 }
                 if let Some(reason) = scene.texture_error() {
@@ -978,6 +1029,31 @@ impl Shell {
             self.body.step(sim::STEP, 9.81);
             if let Some(car) = self.driving.as_mut() {
                 car.step(sim::STEP, &controls);
+            }
+        }
+        // The bicycle model has no suspension to hold the car up: the stage's surface does, so the camera behind it and
+        // the pose on it agree about the height.
+        if let (Some(car), Some(field)) = (self.driving.as_mut(), self.terrain.as_ref()) {
+            if let Some((height, _)) = field.at(car.position[0], car.position[2], car.position[1]) {
+                car.position[1] = height;
+            }
+        }
+        if !self.ground_logged {
+            if let Some(car) = self.driving {
+                self.ground_logged = true;
+                let (place, normal) = self.on_ground(&car);
+                logging::info(&format!(
+                    "terrain: the car stands at ({:.1}, {:.1}, {:.1}): surface {:.1} m, {:.2} m of lift, normal \
+                     ({:.2}, {:.2}, {:.2})",
+                    place[0],
+                    place[1],
+                    place[2],
+                    place[1] - self.car_lift,
+                    self.car_lift,
+                    normal[0],
+                    normal[1],
+                    normal[2]
+                ));
             }
         }
         if self.status_at.is_some_and(|at| now.saturating_duration_since(at) < STATUS_EVERY) {

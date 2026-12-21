@@ -18,6 +18,8 @@ pub struct Stage {
     pub lists_ms: u128,
     pub parse_ms: u128,
     pub tried: usize,
+    /// The stage's surface under the car, built here so the render thread never pays for it.
+    pub terrain: Option<crate::terrain::Field>,
 }
 
 /// The stage's pictures, read and ready to upload.
@@ -77,12 +79,33 @@ fn run(install: PathBuf, setting: Option<String>, survey: bool, send: &Sender<Re
             ));
         }
     }
+    let terrain = winner.as_ref().and_then(|(id, loaded)| {
+        let started = Instant::now();
+        let field = crate::terrain::Field::build(&loaded.geometry);
+        if let Some(field) = &field {
+            let (cols, rows, cell) = field.grid();
+            crate::logging::info(&format!(
+                "terrain: {id} {} triangles in {cols}x{rows} cells of {cell:.0} m, {} ms off the render thread",
+                loaded.geometry.triangles(),
+                started.elapsed().as_millis()
+            ));
+        }
+        field
+    });
     let materials = winner.as_ref().map(|(_, loaded)| loaded.geometry.materials.clone()).unwrap_or_default();
     let key = winner.as_ref().map(|(_, loaded)| loaded.summary.file.clone());
-    let stage =
-        Stage { install: install.clone(), lists, winner, textured, reports, lists_ms, parse_ms, tried: ids.len() };
+    let stage = Stage {
+        install: install.clone(),
+        lists,
+        winner,
+        textured,
+        reports,
+        lists_ms,
+        parse_ms,
+        tried: ids.len(),
+        terrain,
+    };
     let car_name = stage.lists.first_car.clone();
-    let start = stage.winner.as_ref().and_then(|(_, loaded)| loaded.start);
     if send.send(Ready::Stage(Box::new(stage))).is_err() {
         return;
     }

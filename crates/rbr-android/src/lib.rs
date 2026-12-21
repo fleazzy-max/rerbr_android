@@ -28,6 +28,8 @@ mod quality;
 #[cfg(any(target_os = "android", test))]
 mod render;
 #[cfg(any(target_os = "android", test))]
+mod terrain;
+#[cfg(any(target_os = "android", test))]
 mod settings;
 #[cfg(any(target_os = "android", test))]
 mod sim;

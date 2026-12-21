@@ -290,6 +290,39 @@ pub fn pose(position: [f32; 3], yaw: f32) -> Mat4 {
     [[cos, 0.0, sin, 0.0], [0.0, 1.0, 0.0, 0.0], [-sin, 0.0, cos, 0.0], [position[0], position[1], position[2], 1.0]]
 }
 
+/// The car's pose on a surface: its nose along `yaw` projected onto the surface, its up along `normal`.
+///
+/// The car's model has its nose along -z and its up along +y, so the columns are the model's x, y and z axes in the
+/// stage's space. A normal of `[0, 1, 0]` gives exactly [`pose`], which is what flat ground is.
+pub fn pose_on(position: [f32; 3], yaw: f32, normal: [f32; 3]) -> Mat4 {
+    let (sin, cos) = yaw.sin_cos();
+    let forward = [sin, 0.0, -cos];
+    let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+    if !(length > 0.0) || !length.is_finite() {
+        return pose(position, yaw);
+    }
+    let up = [normal[0] / length, normal[1] / length, normal[2] / length];
+    // The heading, laid onto the surface: on a slope the car points along the road, not into it.
+    let along = dot(forward, up);
+    let mut ahead = [forward[0] - up[0] * along, forward[1] - up[1] * along, forward[2] - up[2] * along];
+    let flat = (ahead[0] * ahead[0] + ahead[1] * ahead[1] + ahead[2] * ahead[2]).sqrt();
+    if !(flat > 1e-4) {
+        // A surface standing on end has no heading on it: fall back to the flat pose rather than a singular one.
+        return pose(position, yaw);
+    }
+    for value in &mut ahead {
+        *value /= flat;
+    }
+    let back = [-ahead[0], -ahead[1], -ahead[2]];
+    let right = cross(up, back);
+    [
+        [right[0], right[1], right[2], 0.0],
+        [up[0], up[1], up[2], 0.0],
+        [back[0], back[1], back[2], 0.0],
+        [position[0], position[1], position[2], 1.0],
+    ]
+}
+
 /// `a * b`, column-major: the result applies `b` first.
 pub fn multiply(a: Mat4, b: Mat4) -> Mat4 {
     let mut out = [[0.0f32; 4]; 4];
@@ -731,6 +764,11 @@ impl Scene {
             batches,
         });
         Ok(triangles)
+    }
+
+    /// Whether the car is on the scene: a rebuilt scene holds nothing until it is uploaded again.
+    pub fn has_car(&self) -> bool {
+        self.car.is_some()
     }
 
     /// The material runs of the index buffer, each with the bind group of its texture.
@@ -1300,6 +1338,26 @@ mod tests {
                 assert!((drawn - driven).abs() < 0.001, "yaw {yaw}: drawn {nose:?}, driven {forward:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_pose_on_flat_ground_is_the_flat_pose() {
+        let flat = pose_on([10.0, 2.0, -3.0], 0.7, [0.0, 1.0, 0.0]);
+        assert_eq!(flat, pose([10.0, 2.0, -3.0], 0.7), "flat ground is the plain pose");
+    }
+
+    #[test]
+    fn a_pose_on_a_slope_stands_on_it_and_looks_up_it() {
+        // A surface rising along -z (its normal leans towards +z), the car facing -z: it must point up the slope.
+        let normal = [0.0, std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2];
+        let placed = pose_on([0.0; 3], 0.0, normal);
+        let column = |index: usize| [placed[index][0], placed[index][1], placed[index][2]];
+        let (up, back) = (column(1), column(2));
+        assert!((up[0] - normal[0]).abs() < 0.01 && (up[2] - normal[2]).abs() < 0.01, "the car's up is the normal: {up:?}");
+        assert!((back[0] * up[0] + back[1] * up[1] + back[2] * up[2]).abs() < 0.01, "its back lies on the surface: {back:?}");
+        // The model's nose is its -z, so the back points down the slope and the nose up it.
+        assert!(back[1] < -0.5, "the back points down the slope: {back:?}");
+        assert!(placed[0][0] > 0.99, "and the car's right is still its right: {}", placed[0][0]);
     }
 
     #[test]

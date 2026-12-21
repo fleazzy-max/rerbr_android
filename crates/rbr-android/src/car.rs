@@ -20,8 +20,9 @@ use std::collections::HashMap;
 use std::path::Path;
 
 /// The largest side a car's picture is uploaded at, in texels. The A04e holds 4096, but a livery at that side is 20 MiB
-/// and the stage's pictures are in memory too; at 1024 a car's whole paint set costs a few MiB.
-pub const PICTURE_SIDE: u32 = 1024;
+/// and the stage's pictures are in memory too. At 1024 a fourteen-material car was 41 MiB and its upload stalled the
+/// frame for seven seconds; at 512 the same car is about a quarter of that, and the car is metres from the camera.
+pub const PICTURE_SIDE: u32 = 512;
 
 /// A car read and kept: what it is, and the triangles to draw.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -35,6 +36,9 @@ pub struct Loaded {
     pub pictures: HashMap<u32, crate::textures::Texture>,
     /// What the picture reading left out, one line each, for the log.
     pub picture_notes: Vec<String>,
+    /// How far the model's origin stands above the ground it rests on: the depth of its lowest point below its origin,
+    /// which is the bottom of the tyres. The model's origin is not at ground level.
+    pub lift: f32,
 }
 
 /// Reads car `name` (its `.sgc` file's name, matched ignoring case) from `install`.
@@ -50,7 +54,8 @@ pub fn probe(install: &std::path::Path, name: &str) -> Result<Loaded, String> {
     let geometry = drawable(&elements);
     let meshes = elements.iter().filter(|element| matches!(element, sgc::Element::Mesh(_))).count();
     let (pictures, picture_notes) = pictures(install, &entry, &elements);
-    Ok(Loaded { name: name.to_owned(), geometry, meshes, pictures, picture_notes })
+    let lift = lift(&geometry);
+    Ok(Loaded { name: name.to_owned(), geometry, meshes, pictures, picture_notes, lift })
 }
 
 /// The `Cars.ini` entry of car `name`, matched on its file name ignoring case.
@@ -115,6 +120,16 @@ fn picture_paths(
         }
     }
     paths
+}
+
+/// How far the model's origin stands above the ground: the lowest vertex is the bottom of a tyre, and the origin is
+/// above it. Clamped, because a stray part far below the car must not lift it into the air.
+fn lift(geometry: &Drawable) -> f32 {
+    let lowest = geometry.positions.iter().map(|position| position[1]).fold(f32::MAX, f32::min);
+    if !lowest.is_finite() {
+        return 0.0;
+    }
+    (-lowest).clamp(0.0, 2.0)
 }
 
 /// The ini sections of a car file in the install, or none when it cannot be read: a car without them is drawn tinted.
