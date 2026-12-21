@@ -468,7 +468,8 @@ mod tests {
         ]);
         let elements = sgc::parse(&bytes).expect("a synthetic model parses");
         let parts = ini::parse(
-            "[e_body]\nFaceBlock0_Shader = CarPaint\nFaceBlock0_Material = external::carpaint\n",
+            // The fixture's mesh record is named `e_test`, and a part section is named after its mesh.
+            "[e_test]\nFaceBlock0_Shader = CarPaint\nFaceBlock0_Material = external::carpaint\n",
         )
         .expect("a part section");
         let shaders = ini::parse(
