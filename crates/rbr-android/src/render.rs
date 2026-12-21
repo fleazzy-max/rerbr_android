@@ -1234,7 +1234,7 @@ fn vertices_shaded(
         .enumerate()
         .map(|(index, ((position, normal), material))| Vertex {
             position: *position,
-            colour: shade(*normal, *material),
+            colour: shade(normal, material),
             uv: uvs.get(index).copied().unwrap_or([0.0, 0.0]),
         })
         .collect()
