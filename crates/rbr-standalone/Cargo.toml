@@ -13,8 +13,15 @@ path = "src/lib.rs"
 name = "rbr-standalone"
 path = "src/main.rs"
 
+[features]
+# BTB stages (and their pads) need `rbr-btb`, which reaches `rbr-image` and its ISPC kernel: a C++-compiled object
+# whose exception table names `__gxx_personality_v0`. Android has no C++ runtime, so the app builds this crate without
+# the feature; the desktop program, its tests and the pad stages keep it.
+default = ["btb"]
+btb = ["dep:rbr-btb"]
+
 [dependencies]
-rbr-btb = { path = "../rbr-btb" }
+rbr-btb = { path = "../rbr-btb", optional = true }
 rbr-car-spec = { path = "../rbr-car-spec" }
 rbr-ngp-car = { path = "../rbr-ngp-car" }
 rbr-season = { path = "../rbr-season" }

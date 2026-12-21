@@ -21,15 +21,16 @@ rbr-formats = { path = "../rbr-formats" }
 rbr-physics = { path = "../rbr-physics" }
 
 # The game's physics, booted from the desktop program's library: the boot, the stage reading and the step, so the app
-# boots it with the same code rather than a copy of it. `rbr-image` (through `rbr-btb`) wants `intel_tex_2`, whose
-# `ispc_rt` ships no kernel for `x86_64-linux-android`, so this is arm64 only and the emulator's build has no probe.
+# boots it with the same code rather than a copy of it. No `btb`: that feature reaches `rbr-image` and its ISPC kernel,
+# which is a C++-compiled object naming `__gxx_personality_v0`, a symbol Android does not have. Without it the library
+# loads on a phone and the APK is 7 MB smaller.
 [target.'cfg(all(target_os = "android", target_arch = "aarch64"))'.dependencies]
 rbr-gameplay = { path = "../rbr-gameplay" }
-rbr-standalone = { path = "../rbr-standalone" }
+rbr-standalone = { path = "../rbr-standalone", default-features = false }
 
 [dev-dependencies]
 rbr-gameplay = { path = "../rbr-gameplay" }
-rbr-standalone = { path = "../rbr-standalone" }
+rbr-standalone = { path = "../rbr-standalone", default-features = false }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }

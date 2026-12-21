@@ -36,10 +36,13 @@ pub fn race_weather(args: &Args, map: u32) -> Result<(Preset, Weather), String> 
             Season::of_rsf(stage, letter)
         }
         None => match args.btb {
+            #[cfg(feature = "btb")]
             Some(sky) => {
                 let [good, bad] = rbr_btb::stage::own_weather(&args.stage);
                 Season::of_btb(&Season::load(), map, sky).with_own(map, good.as_deref(), bad.as_deref())
             }
+            #[cfg(not(feature = "btb"))]
+            Some(_) => return Err("this build has no BTB stages".into()),
             None => Season::load(),
         },
     };

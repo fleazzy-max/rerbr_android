@@ -165,6 +165,7 @@ fn run() -> ExitCode {
     }
     // A pad stage (`--stage pad-<name>`): prepared here, then run as the prepared stage with `--btb 41` and the
     // pad's surface; an explicit `--surface` still wins. The data dir (`Maps`) is known at this point.
+    #[cfg(feature = "btb")]
     if let Some(material) = rbr_btb::pad::material(&args.stage) {
         match rbr_btb::pad::prepare(material, &data) {
             Ok(pad) => {

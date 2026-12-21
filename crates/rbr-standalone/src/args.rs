@@ -796,7 +796,10 @@ pub(crate) fn parse(
     if args.tyre_image_step.is_some() && args.tyre_image.is_none() {
         return Err("--tyre-image-step needs --tyre-image".into());
     }
+    #[cfg(feature = "btb")]
     let pad_stage = |name: &Option<String>| name.as_deref().is_some_and(|s| rbr_btb::pad::material(s).is_some());
+    #[cfg(not(feature = "btb"))]
+    let pad_stage = |_: &Option<String>| false;
     if args.manoeuvre.is_some() && !pad_stage(&stage) {
         return Err("--manoeuvre needs a pad stage (--stage pad-tarmac, pad-gravel, pad-snow or pad-ID)".into());
     }
