@@ -28,7 +28,7 @@ mod quality;
 // The game's physics boots from `rbr-standalone`, which builds for arm64 only (see the crate's `Cargo.toml`); the
 // host's tests still compile this module, which is what keeps it honest.
 #[cfg(any(test, all(target_os = "android", target_arch = "aarch64")))]
-mod physics_probe;
+mod driver;
 #[cfg(any(target_os = "android", test))]
 mod render;
 #[cfg(any(target_os = "android", test))]
@@ -37,6 +37,8 @@ mod settings;
 mod sim;
 #[cfg(any(target_os = "android", test))]
 mod stage;
+#[cfg(any(test, all(target_os = "android", target_arch = "aarch64")))]
+mod stage_files;
 #[cfg(any(target_os = "android", test))]
 mod terrain;
 #[cfg(any(target_os = "android", test))]

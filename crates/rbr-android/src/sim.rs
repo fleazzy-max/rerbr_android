@@ -97,9 +97,120 @@ impl Body {
     }
 }
 
+/// Where the physics says the car is, in the stage's axes (y up), in the shape the renderer already places cars in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placed {
+    /// The physics body's origin, y up: the chassis, not the contact patch.
+    pub position: [f32; 3],
+    /// Radians about y, the app's convention: 0 faces the stage's -z, positive turns towards +x.
+    pub yaw: f32,
+    /// The body's up in the stage's axes: the surface it is standing on, roll and pitch included.
+    pub up: [f32; 3],
+    /// Metres a second, from the body's velocity.
+    pub speed: f32,
+    /// The physics step the pose was read after.
+    pub step: u32,
+}
+
+// The pose maths below is the physics' own: only the arm64 build has a physics to hand poses over, and the host's
+// tests run the maths without one, so most targets never call it.
+#[cfg_attr(not(any(test, all(target_os = "android", target_arch = "aarch64"))), allow(dead_code))]
+/// The physics body's pose in the stage's axes.
+///
+/// The physics works in a z-up frame (`[x, y, z]` with z up, as `notes/physics.md` has it) while the stage's geometry
+/// is y-up, so the position's last two components swap and the orientation is conjugated by the same swap — exactly
+/// what the desktop viewer's `physics_to_stage` does with the same pose, so the phone draws the car where the viewer
+/// does.
+pub fn placed(position: [f32; 3], orientation: [f32; 4], speed: f32, step: u32) -> Placed {
+    let swap = |v: [f32; 3]| [v[0], v[2], v[1]];
+    let rotation = quaternion_matrix(orientation);
+    let axis = |column: [f32; 3]| swap(multiply(rotation, column));
+    // The body's nose is its +x and its up is its +z (the car model's own frame, `model_to_body`).
+    let forward = axis([1.0, 0.0, 0.0]);
+    let up = axis([0.0, 0.0, 1.0]);
+    Placed {
+        position: swap(position),
+        yaw: forward[0].atan2(-forward[2]),
+        up: if length(up) > 1.0e-6 { normalise(up) } else { [0.0, 1.0, 0.0] },
+        speed: if speed.is_finite() { speed } else { 0.0 },
+        step,
+    }
+}
+
+/// The rotation matrix a quaternion `[x, y, z, w]` stands for, body to world on column vectors.
+fn quaternion_matrix(q: [f32; 4]) -> [[f32; 3]; 3] {
+    let [x, y, z, w] = normalise4(q);
+    [
+        [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
+        [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
+        [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
+    ]
+}
+
+fn normalise4(q: [f32; 4]) -> [f32; 4] {
+    let length = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+    if !(length > 0.0) || !length.is_finite() {
+        return [0.0, 0.0, 0.0, 1.0];
+    }
+    [q[0] / length, q[1] / length, q[2] / length, q[3] / length]
+}
+
+fn multiply(m: [[f32; 3]; 3], v: [f32; 3]) -> [f32; 3] {
+    [
+        m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
+        m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+        m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
+    ]
+}
+
+fn length(v: [f32; 3]) -> f32 {
+    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+}
+
+fn normalise(v: [f32; 3]) -> [f32; 3] {
+    let length = length(v);
+    [v[0] / length, v[1] / length, v[2] / length]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_level_car_faces_its_own_nose_and_stands_on_its_own_up() {
+        let place = placed([-1144.4, -1420.3, -26.9], [0.0, 0.0, 0.0, 1.0], 0.0, 0);
+        assert_eq!(place.position, [-1144.4, -26.9, -1420.3], "the physics z is the stage's height");
+        assert!((place.up[1] - 1.0).abs() < 1.0e-6, "up is y: {:?}", place.up);
+        assert!((place.yaw - std::f32::consts::FRAC_PI_2).abs() < 1.0e-6, "a body +x nose is the stage's +x");
+    }
+
+    #[test]
+    fn a_quarter_turn_of_the_body_turns_the_drawn_car_a_quarter_turn() {
+        // Half the angle, because a quaternion is half the rotation.
+        let (sin, cos) = (std::f32::consts::FRAC_PI_4).sin_cos();
+        let place = placed([0.0; 3], [0.0, 0.0, sin, cos], 0.0, 0);
+        // The turn is a half turn of the drawn car, whose nose started along +x: either sign of pi is that heading.
+        assert!((place.yaw.abs() - std::f32::consts::PI).abs() < 1.0e-5, "yaw {} rad", place.yaw);
+        assert!((place.up[1] - 1.0).abs() < 1.0e-6, "a turn about up leaves up alone: {:?}", place.up);
+    }
+
+    #[test]
+    fn a_rolled_body_lies_over_in_the_stage() {
+        // A quarter turn about the body's own x: up swings to the body's y, which is the stage's z.
+        let (sin, cos) = (std::f32::consts::FRAC_PI_4).sin_cos();
+        let place = placed([0.0; 3], [sin, 0.0, 0.0, cos], 0.0, 0);
+        assert!(place.up[1].abs() < 1.0e-5, "no up left: {:?}", place.up);
+        assert!((place.up[2].abs() - 1.0).abs() < 1.0e-5, "it lies along the stage's z: {:?}", place.up);
+    }
+
+    #[test]
+    fn a_broken_pose_is_a_level_car_rather_than_a_nan() {
+        let place = placed([f32::NAN; 3], [f32::NAN; 4], f32::NAN, 7);
+        assert_eq!(place.up, [0.0, 1.0, 0.0]);
+        assert_eq!(place.speed, 0.0);
+        assert_eq!(place.step, 7);
+        assert!(place.yaw.is_finite(), "yaw {}", place.yaw);
+    }
 
     #[test]
     fn a_second_of_sixty_frames_is_a_hundred_steps() {

@@ -330,10 +330,13 @@ Deliberately **not** done yet:
 - ~~The camera.~~ Done: `drive::chase` and `Scene::chase` look from behind a driven car.
 - ~~The car floating over the road.~~ Done: `terrain::Field` and `car::lift`. The car follows the surface; it does not
   collide with walls, trees or buildings, which is the game's own physics or nothing.
-- The game's physics (milestone 5 step 3). The car is still `drive::Car`, a bicycle model: no suspension, no grip, no
-  collision. ~~The boot lives in a library the app can call.~~ Done: `rbr-standalone`'s library, `physics_probe`. What
-  is left is the driving itself: `Physical` (in the library) with `StageWorld` and the scenery's solids, its pose read
-  every frame instead of `drive`'s, and the log's step cost is what says whether the phone can afford it.
+- ~~The game's physics (milestone 5 step 3).~~ **Booted and driving, unverified on the phone.** `driver.rs` keeps the
+  game's own physics alive on a thread of its own and answers it one 7 ms payload a frame from the thumbs
+  (`rbr_recording::input::Input`); the pose comes back through `rbr_physics::step::read::car_pose` and places the car.
+  The bicycle model is what drives only while the boot is still going, after a failed boot, or with `physics = off`.
+  What the log has to answer is whether the physics can keep real time: `3.80 ms a step` on the A04e was **per
+  substep** (NGP steps 1/720 s), so a 7 ms frame is five or six of them, and the driver's line reports ms a frame and
+  the fraction of real time it costs.
 - The camera. The view is the stage's fit, so at the start the eye stands a few metres from the car and the car fills a
   third of the screen. Driving needs a chase view (eye behind and above the car, looking ahead of it), which is one
   small change to the camera each frame.
@@ -357,6 +360,20 @@ so no car is read there. The first run that draws a car will be the phone's.
 
 Phone test: pick one stage and one car, drive; compare against the same drive on desktop for the same input, and
 report whether the car behaves the same.
+
+**The physics step 3 phone test** (unverified): after the stage and the car are up, the status line reads
+`physics: booting the game's own physics, N s` for the length of the boot (14 s on the A04e with the optimised
+library), then `physics: N frames in 1.0 s, M substeps, X ms a frame of 7.0 ms (R of real time), B behind, car
+S km/h at (x, y)`. What to look for, in order:
+
+1. `M substeps` should be about 5x`N` (700 a second): fewer means the frame clock is not pacing the physics.
+2. `R of real time` — 1.00 or less is real time. Anything above 1 is the physics costing more than the wall clock, and
+   the car then moves in slow motion; the number is what a decision about substeps or the step rate needs.
+3. `B behind` should stay at 0. A number that climbs every second means the frames are missing their deadline.
+4. Throttle moves the car, the steering turns it, and **a wall or a tree stops it** — that is what the physics is here
+   for and the bicycle model could never do.
+5. If the car does not move at all, the physics may not be getting the thumbs; if it moves the wrong way when steered,
+   the steering sign is the one thing to flip (`driver::payload`).
 
 ### Milestone 6 — gamepad, then touch controls
 
@@ -658,3 +675,4 @@ whole stage is too small or too large, set `stage_camera = 2` (or `0.5`) in `set
 | 2026-12-22 | **The boot ran on the A04e — and the numbers say what to fix first.** The phone's third log (commit `fdb4c63`) is the first with the plugin recognised and the world built: `NGP physics: there (7.4.778's DLL and its physics.rbz)`, then `collision image: track-10_O.col, 3267 KiB`, `material table: 9 entries`, `collision meshes: 31 (31 static), 9635 placements, 331 drive-line points`, then `the game's physics booted: map 10 (track-10_O), car 0, tyre 0; the stage read in 356 ms, the boot in 31458 ms`. The car settled from -26.90 m to -27.17 m and stayed: the probe steps with no input. Then the step: **29.80 ms a step, 33.6 steps a second, against the 10 ms a 100 Hz step has**, RSS 241 MiB. Three facts follow. One: the retail install carries the whole collision world — the `.col` the car collides with and 9,635 placed collision meshes — so object collision is readable, not missing. Two: NGP physics cannot drive this phone at that cost, and the cost is the debug library the APK shipped (`cargo ndk … build`, no `--release`: 118 MB unstripped). Three: driving is still `drive::Car`, so the world's collision is measured but not used, which is why the car still passes through buildings | phone log, 3 sessions, `fdb4c63`. **Not verified: whether an optimised library fits the frame** — that is the next run |
 | 2026-12-22 | **The APK's library is optimised: `[profile.android]`, release with line tables.** `cargo ndk … build --profile android` in `android.yml`. The APK shell stays `assembleDebug` (debuggable, signed with the repository key, installs over the last one); the Rust inside is `release` + `debug = 1`, so a crash log's addresses still resolve against the symbols artifact CI keeps beside the APK. Expected, and to be measured rather than assumed: the boot, the step, the car's 11 s read and the texture read all fall; the frame rate rises | `cargo build --profile android -p rbr-formats` builds on the host; CI run of `android.yml` is what proves `cargo-ndk` accepts the profile and the library still loads. **Not verified: any of the numbers** |
 | 2026-12-22 | **CI builds and runs the optimised library.** Run [51016706591](https://github.com/fleazzy-max/rerbr_android/actions/runs/51016706591) green (`apk` 8m36s — the release profile costs 4 minutes over the debug build — `emulator` 2m44s). The APK is 18.4 MB and its arm64 library 10.4 MiB, against 14 MB stripped while it was debug. The emulator's logcat shows the release library doing everything the debug one did: window and surface ready, `game files: … all there`, scene built, the physics cube stepped to rest | `android.yml` green; emulator logcat, 103 lines, no crash. **The step cost on the phone is unverified** — it is what the next log measures |
+| 2026-12-23 | **The game's own physics drives the car.** `crates/rbr-android/src/driver.rs` boots `Live` on a thread of its own (`rbr_standalone::physics::run_guarded`, the desktop's own boot) and then answers it one payload every 7 ms — `Live::advance`, new beside `answer`, which is the step without the frame's records — built from the thumbs by `rbr_recording::input::Input` (throttle, brake, handbrake, steering, `frames = 1`). No gear key is sent: the race is built with `race.options.aids.auto_gears = true`, because a touchscreen has no gear lever yet, and its tyre comes from the stage's surface (`boot::default_tyre(boot::surface(map))`: tarmac 0, gravel 4, snow 6). After each payload `rbr_physics::step::read::car_pose` gives the body's pose, which the render thread copies into `drive::Car` (x/z, yaw, speed) and feeds to `render::pose_on` as the surface — so roll and pitch are the suspension's — while the height still comes from the terrain under the car, so the model cannot sink into the visual mesh. `sim::placed` makes the physics' z-up pose the stage's y-up, exactly as the viewer's `physics_to_stage` does (swap y and z, conjugate the quaternion); it is tested against the level nose, a quarter turn, a roll and a NaN. The car waits for the boot instead of being driven and then teleported to the start, a failed boot is one `physics:` line and the bicycle model drives again, and `physics = off` in `settings.txt` is the switch back. The probe is gone with it: `stage_files::world` logs the `.col`/`.mat`/`.trk` report before the one boot there now is. **And the step cost is measured where it matters**: the A04e's `3.80 ms a step` was per *substep* (NGP steps 1/720 s), so a 7 ms frame is five or six of them; the driver's once-a-second line reports ms a frame, the fraction of real time it costs and how many frames missed their deadline | host: **200 tests** (`a_payload_carries_the_thumbs_as_the_game_reads_them`, `nonsense_thumbs_are_neutral_not_nan`, `a_level_car_faces_its_own_nose_and_stands_on_its_own_up`, `a_quarter_turn_of_the_body_turns_the_drawn_car_a_quarter_turn`, `a_rolled_body_lies_over_in_the_stage`, `a_broken_pose_is_a_level_car_rather_than_a_nan`); `cargo check -p rbr-android` clean for `aarch64-linux-android` **and** `x86_64-linux-android`; `cargo check -p rbr-standalone` clean. **On the A04e: unverified** — the real-time factor, the substep count and whether the thumbs reach the car are what the next log has to answer |

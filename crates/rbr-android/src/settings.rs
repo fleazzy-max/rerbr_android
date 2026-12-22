@@ -12,6 +12,7 @@ pub const TEMPLATE: &str = "\
 # quality = low       low, medium or high; without it the level comes from the GPU
 # game = /storage/emulated/0/Games/Richard Burns Rally    the folder holding Cars/ and Maps/
 # stage_camera = 1.0  how far behind the stage start the eye sits: 0.25 close, 4 far, 1 is six metres
+# physics = off       keep the app's own bicycle model instead of the game's own physics
 # crash_test = 1      raises SIGSEGV two seconds after the first frame, to check the crash log
 # present = fifo      fifo (vsync), mailbox or immediate; the last two are for measuring, not for playing
 ";

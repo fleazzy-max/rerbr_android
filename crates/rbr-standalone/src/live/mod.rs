@@ -201,6 +201,12 @@ impl<'a> Live<'a> {
         self.answer_over(payload, 1)
     }
 
+    /// [`Live::answer`] without the records: the step only, for a caller that reads the car's state itself and never
+    /// looks at the frame's payloads — the phone's driver, which keeps the pose and drops the rest.
+    pub fn advance(&mut self, payload: &[u8; CONTROL_BYTES]) -> Result<(), String> {
+        self.run(payload, 1, false).map(|_| ())
+    }
+
     /// [`Live::answer`], a recorded payload standing for `periods` payload periods (`--pilot autopilot` in a frame
     /// of a viewer behind real time, `Input::frames`); an input payload's own periods are its `frames`.
     pub fn answer_over(&mut self, payload: &[u8; CONTROL_BYTES], periods: u32) -> Result<Vec<u8>, String> {

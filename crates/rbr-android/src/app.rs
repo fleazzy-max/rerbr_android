@@ -30,10 +30,6 @@ const PICKED: &str = "picked_folder.txt";
 
 /// The colour the screen clears to when nothing is touched (a dark red, so that a black screen is never mistaken for
 /// a frame).
-/// The tyre the physics probe races on: tarmac (`0`-`2` tarmac, `3`-`5` gravel, `6` snow). The boot only needs one.
-#[cfg(all(target_os = "android", target_arch = "aarch64"))]
-const PROBE_TYRE: u32 = 0;
-
 const CLEAR: wgpu::Color = wgpu::Color { r: 0.12, g: 0.02, b: 0.03, a: 1.0 };
 
 /// What the controls make the screen show, until the launcher and the game draw: the steering strip brightens to the
@@ -104,11 +100,16 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
     shell.stage_camera = settings_text.as_deref().map_or(stage::FRAMING, settings::stage_camera);
     shell.stage_setting = settings_text.as_deref().and_then(settings::stage);
     shell.survey_on = settings_text.as_deref().is_some_and(settings::survey);
+    shell.physics_on = settings_text.as_deref().is_none_or(|text| !settings::off(text, "physics"));
     logging::info(&format!(
         "stage setting: {} (stage = in settings.txt)",
         shell.stage_setting.as_deref().unwrap_or("none, the first stage whose textures exist")
     ));
     logging::info(&format!("survey: {} (survey = on in settings.txt)", if shell.survey_on { "on" } else { "off" }));
+    logging::info(&format!(
+        "physics: the game's own physics {} (physics = off in settings.txt keeps the app's own model)",
+        if shell.physics_on { "drives the car" } else { "is off, the app's own model drives" }
+    ));
     shell.stage_line = "stage: none".to_owned();
     shell.car_line = "car: none".to_owned();
     logging::info(&format!(
@@ -187,6 +188,100 @@ fn settings_paths(data: &std::path::Path, shared_settings: Option<&std::path::Pa
     shared_settings.map(std::path::Path::to_path_buf).into_iter().chain([data.join("settings.txt")]).collect()
 }
 
+/// The game's own physics, driving the car: a driver thread on arm64 and nothing at all elsewhere (the emulator's
+/// x86_64 has no `ispc_rt` kernel, so there is no boot to keep alive).
+///
+/// The car is drawn where the physics puts it from the first pose it gives, and the app's own bicycle model steps again
+/// only if the boot fails: `physics = off` in `settings.txt` is the way back to it.
+#[derive(Default)]
+// Where the game's physics is not built, two of these are never written: nothing is handed over and nothing stops.
+#[cfg_attr(not(all(target_os = "android", target_arch = "aarch64")), allow(dead_code))]
+struct Physics {
+    /// Set once the stage and the car have been handed over, so they are handed over once and not every frame.
+    asked: bool,
+    /// Why it stopped, once it has: said once.
+    stopped: bool,
+    /// The last line the physics said about itself, for the overlay.
+    line: String,
+    #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+    driver: Option<crate::driver::Driver>,
+}
+
+impl Physics {
+    /// Hands the stage and the car to the game's physics, once, on its own thread.
+    #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+    fn start(&mut self, install: std::path::PathBuf, stage: String, car: u32) {
+        if self.asked {
+            return;
+        }
+        self.asked = true;
+        logging::info(&format!(
+            "physics: the game's own physics drives the car from here ({stage}, car {car}); physics = off in \
+             settings.txt keeps the app's own model"
+        ));
+        self.line = "physics: booting the game's own physics".to_owned();
+        self.driver = Some(crate::driver::Driver::start(install, stage, car));
+    }
+
+    /// Nothing to hand over where the game's physics is not built.
+    #[cfg(not(all(target_os = "android", target_arch = "aarch64")))]
+    fn start(&mut self, _install: std::path::PathBuf, _stage: String, _car: u32) {}
+
+    /// Gives the physics this frame's thumbs and takes the pose it has given since the last frame.
+    #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+    fn drive(&mut self, controls: &touch::Controls) -> Option<sim::Placed> {
+        let Some(driver) = self.driver.as_ref() else { return None };
+        driver.set_inputs(crate::driver::Inputs {
+            steering: controls.steering,
+            throttle: controls.throttle,
+            brake: controls.brake,
+            handbrake: if controls.handbrake { 1.0 } else { 0.0 },
+        });
+        self.line = if driver.ready() {
+            driver.line()
+        } else {
+            format!("physics: booting the game's own physics, {:.0} s", driver.waited())
+        };
+        let pose = driver.take_pose();
+        if let Some(reason) = driver.failed() {
+            self.driver = None;
+            if !self.stopped {
+                self.stopped = true;
+                logging::error(&format!("physics: {reason}; the app's own model drives again"));
+            }
+        }
+        pose
+    }
+
+    #[cfg(not(all(target_os = "android", target_arch = "aarch64")))]
+    fn drive(&mut self, _controls: &touch::Controls) -> Option<sim::Placed> {
+        None
+    }
+
+    /// Whether the physics—not the app's own model—is what moves the car: true from the moment the boot answers.
+    #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+    fn driving(&self) -> bool {
+        self.driver.as_ref().is_some_and(|driver| driver.ready())
+    }
+
+    #[cfg(not(all(target_os = "android", target_arch = "aarch64")))]
+    fn driving(&self) -> bool {
+        false
+    }
+
+    /// Whether the car is waiting for the boot: the physics is up and has not answered yet, so nothing else may move
+    /// the car — driving it for fourteen seconds and then teleporting it to the start is worse than waiting.
+    #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+    fn booting(&self) -> bool {
+        self.driver.as_ref().is_some_and(|driver| !driver.ready())
+    }
+
+    #[cfg(not(all(target_os = "android", target_arch = "aarch64")))]
+    fn booting(&self) -> bool {
+        false
+    }
+}
+
 /// The window and the surface that draws to it, or neither before the app is resumed.
 #[derive(Default)]
 struct Shell {
@@ -238,8 +333,12 @@ struct Shell {
     car_lift: f32,
     /// The stage's name in the game's lists (`track-10_O`), which the game's physics boots by.
     stage_id: Option<String>,
-    /// Set once the game's physics has been handed the stage and the car: it is measured once, not every load.
-    probed: bool,
+    /// The game's own physics driving the car: booted once, when the stage and the car are both up.
+    physics: Physics,
+    /// The last pose the physics gave, kept between poses and used to place the car.
+    physics_pose: Option<sim::Placed>,
+    /// Whether the physics drives the car at all: `physics = off` in `settings.txt` keeps the bicycle model.
+    physics_on: bool,
     /// The stage camera's distance multiplier (`stage_camera` in `settings.txt`), read at every start.
     stage_camera: f32,
     /// The stage whose files read (`track-4_E`) and the install root it was read under. The texture archive and the
@@ -669,7 +768,8 @@ impl Shell {
             self.stage_shown = false;
             self.terrain = stage.terrain;
             self.ground_logged = false;
-            self.probed = false;
+            self.physics = Physics::default();
+            self.physics_pose = None;
             self.stage_textures = crate::textures::Loaded::default();
         } else {
             logging::error("stage: none of the first stages in the list could be read");
@@ -683,7 +783,7 @@ impl Shell {
         if self.gpu.is_some() {
             self.show_stage();
         }
-        self.start_probe();
+        self.start_physics();
     }
 
     /// The car has been read: say what it is, and draw it where the stage put it.
@@ -710,7 +810,7 @@ impl Shell {
         }
         // The car is here and so is the stage: this is where both are known at once, so this is where the game's own
         // physics can be booted. Called from the stage's arrival it never ran, because the car was still loading.
-        self.start_probe();
+        self.start_physics();
     }
 
     /// The pictures have been read: say how long, and redraw the stage with them.
@@ -775,28 +875,20 @@ impl Shell {
     }
 
     /// Uploads the car, once: it stands where the stage's start chunk put it, facing the heading that chunk gives it.
-    /// Boots the game's own physics once, on a thread of its own, for the stage and car in play: what APK 2 answers is
-    /// whether it boots on this phone and what a step costs. The car keeps being driven by `drive` either way.
-    #[cfg(all(target_os = "android", target_arch = "aarch64"))]
-    fn start_probe(&mut self) {
-        if self.probed {
+    /// Hands the stage and the car to the game's physics, once, on a thread of its own: this is where both are known at
+    /// once, and where the car stops being driven by the app's own model.
+    fn start_physics(&mut self) {
+        if !self.physics_on {
             return;
         }
-        // The stage by the name its files have (`track-10_O`, weather letter and all), not the `Maps\track-10` the
-        // winner is keyed by: the probe asked for `track-10.lbs` and the install holds `track-10_O.lbs`.
+        // The stage by the name its files have (`track-10_O`, weather letter and all), not the `Maps\track-10` the list
+        // is keyed by: the boot reads `track-10_O.lbs` and the install holds exactly that.
         let stage = self.stage_loaded.as_ref().map(|loaded| loaded.summary.file.clone());
         let (Some(install), Some(stage), Some(car)) = (self.stage_install.clone(), stage, self.car_loaded.as_ref())
         else {
             return;
         };
-        self.probed = true;
-        crate::physics_probe::start(install, stage, car.index as u32, PROBE_TYRE);
-    }
-
-    /// Nothing on a target the game's physics cannot be built for: the emulator's `x86_64` has no `ispc_rt` kernel.
-    #[cfg(not(all(target_os = "android", target_arch = "aarch64")))]
-    fn start_probe(&mut self) {
-        let _ = self.probed;
+        self.physics.start(install, stage, car.index as u32);
     }
 
     /// Whether the scene already holds the car: a rebuilt scene holds nothing until it is uploaded again.
@@ -819,6 +911,10 @@ impl Shell {
         match self.driving {
             Some(car) => {
                 let (place, normal) = self.on_ground(&car);
+                let normal = match self.physics_pose {
+                    Some(pose) if self.physics.driving() => pose.up,
+                    _ => normal,
+                };
                 render::pose_on(place, car.yaw, normal)
             }
             None => render::pose(
@@ -1068,10 +1164,24 @@ impl Shell {
         self.last_frame = Some(now);
         let steps = self.clock.advance(elapsed);
         let controls = self.controls.controls();
-        for _ in 0..steps {
-            self.body.step(sim::STEP, 9.81);
-            if let Some(car) = self.driving.as_mut() {
-                car.step(sim::STEP, &controls);
+        if let Some(pose) = self.physics.drive(&controls) {
+            self.physics_pose = Some(pose);
+        }
+        if self.physics.driving() {
+            // The physics is the car's motion from here: the pose is the whole of it, and the surface below still sets
+            // the height the model is drawn at, so the two agree about the road even where the collision image is coarse.
+            if let (Some(pose), Some(car)) = (self.physics_pose, self.driving.as_mut()) {
+                car.position[0] = pose.position[0];
+                car.position[2] = pose.position[2];
+                car.yaw = pose.yaw;
+                car.speed = pose.speed;
+            }
+        } else if !self.physics.booting() {
+            for _ in 0..steps {
+                self.body.step(sim::STEP, 9.81);
+                if let Some(car) = self.driving.as_mut() {
+                    car.step(sim::STEP, &controls);
+                }
             }
         }
         // The bicycle model has no suspension to hold the car up: the stage's surface does, so the camera behind it and
@@ -1104,10 +1214,13 @@ impl Shell {
         }
         self.status_at = Some(now);
         let presented = self.gpu.as_ref().map_or(0, |gpu| gpu.presented);
+        let clock_line = if self.physics.driving() {
+            self.physics.line.clone()
+        } else {
+            format!("physics {} Hz - {:.1} s", sim::HZ, self.clock.simulated())
+        };
         let line = format!(
-            "physics {} Hz - {:.1} s\n{}\n{}\n{}",
-            sim::HZ,
-            self.clock.simulated(),
+            "{clock_line}\n{}\n{}\n{}",
             self.driving.map_or_else(
                 || format!("body {:.2} m", self.body.height),
                 |car| {
