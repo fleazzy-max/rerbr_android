@@ -61,6 +61,18 @@ impl Loaded {
     }
 }
 
+/// The names a stage's `.ini` may have, in the order to try them.
+///
+/// The stage's key carries its weather letter (`track-10_O`) and the retail `.ini` beside it does not (`track-10.ini`),
+/// so the key's own name is tried first and the letter-less one after it.
+pub fn ini_names(key: &str) -> Vec<String> {
+    let mut names = vec![format!("{key}.ini")];
+    if let Some(at) = key.rfind('_') {
+        names.push(format!("{}.ini", &key[..at]));
+    }
+    names
+}
+
 /// The texture file names a stage's `.ini` gives, by `TextureInfo` index.
 pub fn texture_names(sections: &[rbr_formats::ini::Section]) -> HashMap<u32, String> {
     let Some(info) = sections.iter().find(|section| section.name.eq_ignore_ascii_case("TextureInfo")) else {
@@ -354,14 +366,83 @@ fn normal(name: &str) -> String {
 pub fn loose(maps: &Path, request: &str) -> Option<std::path::PathBuf> {
     let mut path = maps.to_path_buf();
     for part in request.split(['\\', '/']).filter(|part| !part.is_empty()) {
-        let entries = std::fs::read_dir(&path).ok()?;
-        let found = entries
-            .flatten()
-            .map(|entry| entry.path())
-            .find(|candidate| candidate.file_name().is_some_and(|name| name.eq_ignore_ascii_case(part)))?;
-        path = found;
+        path = find(&path, part)?;
     }
     path.is_file().then_some(path)
+}
+
+/// The entry of `parent` named `name`, ignoring case: the phone's storage is not the place to bet on a case.
+pub fn find(parent: &Path, name: &str) -> Option<std::path::PathBuf> {
+    std::fs::read_dir(parent)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|candidate| candidate.file_name().is_some_and(|file| file.eq_ignore_ascii_case(name)))
+}
+
+/// The stage's picture folder as the log should show it: its subfolders and the first files in each.
+///
+/// The loader asks for `<stage>_textures\dry\<name>.dds`, which is worth nothing if the install's folder is shaped
+/// otherwise — and only the log can say which shape it has. Names and sizes only: no picture is read.
+pub fn folder_detail(maps: &Path, stage: &str) -> Vec<String> {
+    let name = format!("{stage}_textures");
+    let Some(folder) = find(maps, &name) else {
+        return vec![format!("textures: no {name} folder in {}", maps.display())];
+    };
+    let mut lines = Vec::new();
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
+    for path in std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|entry| entry.path()) {
+        if path.is_dir() {
+            dirs.push(path);
+        } else {
+            files.push(path);
+        }
+    }
+    dirs.sort();
+    files.sort();
+    let short = |path: &std::path::Path| {
+        let size = std::fs::metadata(path).map_or(0, |meta| meta.len());
+        format!("{} ({} KiB)", path.file_name().unwrap_or_default().to_string_lossy(), size / 1024)
+    };
+    lines.push(format!(
+        "textures: folder {}: {} subfolders ({}), {} files at the top ({}), {} in all",
+        folder.display(),
+        dirs.len(),
+        dirs.iter().take(6).map(|d| d.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect::<Vec<_>>().join(", "),
+        files.len(),
+        files.iter().take(4).map(|f| short(f)).collect::<Vec<_>>().join(", "),
+        count_files(&folder)
+    ));
+    for dir in dirs.iter().take(6) {
+        let mut inner: Vec<std::path::PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        inner.sort();
+        lines.push(format!(
+            "textures: folder {}/{}: {} files, first {}",
+            folder.file_name().unwrap_or_default().to_string_lossy(),
+            dir.file_name().unwrap_or_default().to_string_lossy(),
+            inner.len(),
+            inner.iter().take(4).map(|f| short(f)).collect::<Vec<_>>().join(", ")
+        ));
+    }
+    lines
+}
+
+/// The files under `dir`, counting its subfolders too.
+fn count_files(dir: &Path) -> usize {
+    let mut count = 0;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                count += 1;
+            }
+        }
+    }
+    count
 }
 
 /// What the install holds that could carry textures, as log lines: the `*_textures` folders with their file counts, and
@@ -549,7 +630,7 @@ pub fn has_pictures(maps: &Path, stage: &str) -> bool {
             }
         }
     }
-    let folder = maps.join(format!("{stage}_textures"));
+    let Some(folder) = find(maps, &format!("{stage}_textures")) else { return false };
     let Ok(entries) = std::fs::read_dir(&folder) else { return false };
     let mut stack: Vec<std::path::PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
     while let Some(path) = stack.pop() {
@@ -719,6 +800,34 @@ mod tests {
         assert!(loaded.textures.contains_key(&0), "{}", loaded.report());
         assert!(loaded.matched[0].ends_with("ROAD01.dds"), "{:?}", loaded.matched);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_stage_ini_is_named_with_and_without_its_weather_letter() {
+        assert_eq!(ini_names("track-10_O"), vec!["track-10_O.ini", "track-10.ini"]);
+        assert_eq!(ini_names("track-4"), vec!["track-4.ini"]);
+    }
+
+    /// The folder report names what is in the folder: the subfolder the loader asks for, and the files inside it.
+    #[test]
+    fn the_folder_report_names_the_subfolders_and_their_files() {
+        let root = std::env::temp_dir().join(format!("rbr-android-detail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let maps = root.join("Maps");
+        let dry = maps.join("TRACK-9_O_Textures").join("dry");
+        std::fs::create_dir_all(&dry).expect("the folder");
+        std::fs::write(dry.join("ROAD01.dds"), vec![0u8; 2048]).expect("a picture");
+        std::fs::write(dry.join("GRASS01.dds"), vec![0u8; 1024]).expect("a picture");
+
+        // The stage's key is lower case in the folder name, and the lookup does not care about the case.
+        let lines = folder_detail(&maps, "track-9_O");
+        let all = lines.join("\n");
+        assert!(all.contains("1 subfolders (dry)"), "{all}");
+        assert!(all.contains("2 files, first"), "{all}");
+        assert!(all.contains("GRASS01.dds (1 KiB)"), "{all}");
+        assert!(all.contains("ROAD01.dds (2 KiB)"), "{all}");
+        assert_eq!(count_files(&maps.join("TRACK-9_O_Textures")), 2);
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

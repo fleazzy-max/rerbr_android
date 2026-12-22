@@ -161,6 +161,10 @@ pub fn stage_textures(install: Option<&Path>, key: Option<&str>, materials: &[u3
     for line in crate::textures::describe(&maps) {
         crate::logging::info(&line);
     }
+    // The stage's own folder, in the shape it actually has: subfolders and the first files in each.
+    for line in crate::textures::folder_detail(&maps, key) {
+        crate::logging::info(&line);
+    }
     for line in crate::textures::survey(&maps, install) {
         crate::logging::info(&line);
     }
@@ -185,14 +189,27 @@ pub fn stage_textures(install: Option<&Path>, key: Option<&str>, materials: &[u3
 
 /// The stage's `.ini`, by name ignoring case; no sections when it is not there or cannot be read.
 fn stage_ini(maps: &std::path::Path, key: &str) -> Vec<rbr_formats::ini::Section> {
-    let wanted = format!("{key}.ini").to_ascii_lowercase();
-    let path = std::fs::read_dir(maps).ok().into_iter().flatten().flatten().map(|entry| entry.path()).find(|path| {
-        path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.to_ascii_lowercase() == wanted)
+    // The stage's key carries its weather letter (`track-10_O`), and the retail `.ini` beside it does not
+    // (`track-10.ini`): both names are tried, the key's first.
+    let wanted = crate::textures::ini_names(key);
+    let entries: Vec<std::path::PathBuf> =
+        std::fs::read_dir(maps).ok().into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+    let path = wanted.iter().find_map(|want| {
+        entries.iter().find(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case(want))
+        })
     });
     let Some(path) = path else {
-        crate::logging::info(&format!("textures: {key}.ini is not in {}", maps.display()));
+        crate::logging::info(&format!(
+            "textures: neither {} is in {}, so no material can name a picture",
+            wanted.join(" nor "),
+            maps.display()
+        ));
         return Vec::new();
     };
+    crate::logging::info(&format!("textures: ini {}", path.display()));
     match std::fs::read(&path) {
         Ok(bytes) => match rbr_formats::ini::parse(&String::from_utf8_lossy(&bytes)) {
             Ok(sections) => sections,
@@ -207,3 +224,4 @@ fn stage_ini(maps: &std::path::Path, key: &str) -> Vec<rbr_formats::ini::Section
         }
     }
 }
+
