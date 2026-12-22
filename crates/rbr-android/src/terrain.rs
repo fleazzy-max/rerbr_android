@@ -58,12 +58,10 @@ impl Field {
         let rows = (((high[1] - low[1]) / cell).ceil() as usize).clamp(1, MOST_CELLS);
         let mut cells = vec![Vec::new(); cols * rows];
         for (index, corners) in triangles.iter().enumerate() {
-            let (low_x, high_x) = corners.iter().fold((f32::MAX, f32::MIN), |(l, h), corner| {
-                (l.min(corner[0]), h.max(corner[0]))
-            });
-            let (low_z, high_z) = corners.iter().fold((f32::MAX, f32::MIN), |(l, h), corner| {
-                (l.min(corner[2]), h.max(corner[2]))
-            });
+            let (low_x, high_x) =
+                corners.iter().fold((f32::MAX, f32::MIN), |(l, h), corner| (l.min(corner[0]), h.max(corner[0])));
+            let (low_z, high_z) =
+                corners.iter().fold((f32::MAX, f32::MIN), |(l, h), corner| (l.min(corner[2]), h.max(corner[2])));
             let column = |x: f32| (((x - low[0]) / cell).floor() as isize).clamp(0, cols as isize - 1) as usize;
             let row = |z: f32| (((z - low[1]) / cell).floor() as isize).clamp(0, rows as isize - 1) as usize;
             for row_index in row(low_z)..=row(high_z) {

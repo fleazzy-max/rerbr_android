@@ -696,14 +696,13 @@ impl Shell {
             geometry.triangles(),
             car.ms
         ));
-        self.car_line = format!(
-            "car: {} - {} triangles",
-            crate::text::plain(&car.name),
-            geometry.triangles()
-        );
+        self.car_line = format!("car: {} - {} triangles", crate::text::plain(&car.name), geometry.triangles());
         self.car_lift = car.loaded.lift;
         for line in car.loaded.materials.iter().take(40) {
             logging::info(&format!("car material: {line}"));
+        }
+        for line in &car.loaded.skipped {
+            logging::info(&format!("car not drawn: {line}"));
         }
         self.car_loaded = Some(car.loaded);
         if self.gpu.is_some() {
@@ -783,8 +782,10 @@ impl Shell {
         if self.probed {
             return;
         }
-        let (Some(install), Some(stage), Some(car)) =
-            (self.stage_install.clone(), self.stage_id.clone(), self.car_loaded.as_ref())
+        // The stage by the name its files have (`track-10_O`, weather letter and all), not the `Maps\track-10` the
+        // winner is keyed by: the probe asked for `track-10.lbs` and the install holds `track-10_O.lbs`.
+        let stage = self.stage_loaded.as_ref().map(|loaded| loaded.summary.file.clone());
+        let (Some(install), Some(stage), Some(car)) = (self.stage_install.clone(), stage, self.car_loaded.as_ref())
         else {
             return;
         };
@@ -820,7 +821,10 @@ impl Shell {
                 let (place, normal) = self.on_ground(&car);
                 render::pose_on(place, car.yaw, normal)
             }
-            None => render::pose(self.stage_loaded.as_ref().and_then(|stage| stage.start).unwrap_or([0.0; 3]), self.start_yaw()),
+            None => render::pose(
+                self.stage_loaded.as_ref().and_then(|stage| stage.start).unwrap_or([0.0; 3]),
+                self.start_yaw(),
+            ),
         }
     }
 
@@ -1104,14 +1108,12 @@ impl Shell {
             "physics {} Hz - {:.1} s\n{}\n{}\n{}",
             sim::HZ,
             self.clock.simulated(),
-            self.driving.map_or_else(|| format!("body {:.2} m", self.body.height), |car| {
-                format!(
-                    "car {:.0} km/h at ({:.0}, {:.0})",
-                    car.speed * 3.6,
-                    car.position[0],
-                    car.position[2]
-                )
-            }),
+            self.driving.map_or_else(
+                || format!("body {:.2} m", self.body.height),
+                |car| {
+                    format!("car {:.0} km/h at ({:.0}, {:.0})", car.speed * 3.6, car.position[0], car.position[2])
+                }
+            ),
             self.stage_line,
             self.car_line
         );
@@ -1176,11 +1178,12 @@ impl Shell {
             // costs 20 ms and waits 13 ms is vsync at 30; a frame that costs 30 ms and waits 3 ms is the GPU.
             logging::info(&format!(
                 "fps: {} frames, cpu {:.1} ms a frame (scene, text and draw recording), present wait {:.1} ms, {} \
-                 triangles submitted",
+                 triangles submitted, RSS {} MiB",
                 frames_cpu,
                 nanos as f64 / f64::from(frames_cpu) / 1e6,
                 if wait_frames > 0 { wait_nanos as f64 / f64::from(wait_frames) / 1e6 } else { 0.0 },
-                self.gpu.as_ref().and_then(|gpu| gpu.scene.as_ref()).map_or(0, |scene| scene.submitted())
+                self.gpu.as_ref().and_then(|gpu| gpu.scene.as_ref()).map_or(0, |scene| scene.submitted()),
+                crate::perf::rss_mib()
             ));
         }
         let mut line = perf::hud_text(fps, ui::memory(&app));

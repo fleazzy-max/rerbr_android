@@ -999,13 +999,19 @@ impl Scene {
             return Ok(0);
         }
         // A face with a picture is lit only: the picture is its colour. A face without one keeps the material's tint.
-        let vertices = vertices_shaded(&geometry.positions, &geometry.uvs, &geometry.indices, &geometry.materials, |normal, material| {
-            if pictures.contains_key(&material) {
-                shade_picture(normal)
-            } else {
-                shade(normal, material)
-            }
-        });
+        let vertices = vertices_shaded(
+            &geometry.positions,
+            &geometry.uvs,
+            &geometry.indices,
+            &geometry.materials,
+            |normal, material| {
+                if pictures.contains_key(&material) {
+                    shade_picture(normal)
+                } else {
+                    shade(normal, material)
+                }
+            },
+        );
         let indices = &geometry.indices[..triangles * 3];
         let vertex_bytes = (vertices.len() * std::mem::size_of::<Vertex>()) as u64;
         let index_bytes = (indices.len() * std::mem::size_of::<u32>()) as u64;
@@ -1353,8 +1359,14 @@ mod tests {
         let placed = pose_on([0.0; 3], 0.0, normal);
         let column = |index: usize| [placed[index][0], placed[index][1], placed[index][2]];
         let (up, back) = (column(1), column(2));
-        assert!((up[0] - normal[0]).abs() < 0.01 && (up[2] - normal[2]).abs() < 0.01, "the car's up is the normal: {up:?}");
-        assert!((back[0] * up[0] + back[1] * up[1] + back[2] * up[2]).abs() < 0.01, "its back lies on the surface: {back:?}");
+        assert!(
+            (up[0] - normal[0]).abs() < 0.01 && (up[2] - normal[2]).abs() < 0.01,
+            "the car's up is the normal: {up:?}"
+        );
+        assert!(
+            (back[0] * up[0] + back[1] * up[1] + back[2] * up[2]).abs() < 0.01,
+            "its back lies on the surface: {back:?}"
+        );
         // The model's nose is its -z, so the back points down the slope and the nose up it.
         assert!(back[1] < -0.5, "the back points down the slope: {back:?}");
         assert!(placed[0][0] > 0.99, "and the car's right is still its right: {}", placed[0][0]);

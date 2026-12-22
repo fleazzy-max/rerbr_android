@@ -39,16 +39,10 @@ pub const CHASE_LOOK_UP: f32 = 1.0;
 /// makes the road readable while driving. The car's own nose is [`Car::forward`], so turning the car turns the view.
 pub fn chase(position: [f32; 3], yaw: f32) -> ([f32; 3], [f32; 3]) {
     let forward = Car::at(position, yaw).forward();
-    let eye = [
-        position[0] - forward[0] * CHASE_BEHIND,
-        position[1] + CHASE_ABOVE,
-        position[2] - forward[2] * CHASE_BEHIND,
-    ];
-    let target = [
-        position[0] + forward[0] * CHASE_AHEAD,
-        position[1] + CHASE_LOOK_UP,
-        position[2] + forward[2] * CHASE_AHEAD,
-    ];
+    let eye =
+        [position[0] - forward[0] * CHASE_BEHIND, position[1] + CHASE_ABOVE, position[2] - forward[2] * CHASE_BEHIND];
+    let target =
+        [position[0] + forward[0] * CHASE_AHEAD, position[1] + CHASE_LOOK_UP, position[2] + forward[2] * CHASE_AHEAD];
     (eye, target)
 }
 

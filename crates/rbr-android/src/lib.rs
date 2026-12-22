@@ -32,13 +32,13 @@ mod physics_probe;
 #[cfg(any(target_os = "android", test))]
 mod render;
 #[cfg(any(target_os = "android", test))]
-mod terrain;
-#[cfg(any(target_os = "android", test))]
 mod settings;
 #[cfg(any(target_os = "android", test))]
 mod sim;
 #[cfg(any(target_os = "android", test))]
 mod stage;
+#[cfg(any(target_os = "android", test))]
+mod terrain;
 #[cfg(any(target_os = "android", test))]
 mod text;
 mod textures;

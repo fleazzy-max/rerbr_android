@@ -26,6 +26,20 @@ impl Texture {
         self.levels.iter().map(Vec::len).sum()
     }
 
+    /// The average colour of the picture, 0 to 1 a channel: what tells a white ground from a ground with no picture.
+    pub fn average(&self) -> [f32; 3] {
+        let Some(pixels) = self.levels.first() else { return [0.0; 3] };
+        let texels = (self.width as usize * self.height as usize).max(1);
+        let mut sum = [0u64; 3];
+        for texel in pixels.chunks_exact(4).take(texels) {
+            for (channel, value) in sum.iter_mut().zip(texel) {
+                *channel += u64::from(*value);
+            }
+        }
+        let count = pixels.len().div_ceil(4).min(texels).max(1) as f32 * 255.0;
+        [sum[0] as f32 / count, sum[1] as f32 / count, sum[2] as f32 / count]
+    }
+
     /// The side the upload uses.
     pub fn side(&self) -> u32 {
         self.width.max(self.height)
@@ -45,6 +59,8 @@ pub struct Loaded {
     pub asked: Vec<String>,
     /// The entries that matched, as stored, one a material.
     pub matched: Vec<String>,
+    /// How many pictures the stage's own folder holds, every subfolder counted: zero when there is no folder.
+    pub folder: usize,
 }
 
 impl Loaded {
@@ -371,6 +387,32 @@ pub fn loose(maps: &Path, request: &str) -> Option<std::path::PathBuf> {
     path.is_file().then_some(path)
 }
 
+/// Every picture in the stage's folder by its stem, walked through every subfolder it has.
+///
+/// The installs keep their pictures in `<stage>_textures/<weather>/<wear>/<name>.dds` — `dry/new`, `damp`, `wet/normal`
+/// and whatever else the pack ships — so the subfolders are discovered, not guessed from a list. A name found twice
+/// keeps the first in sorted order, which is the top of the folder before its subfolders.
+pub fn loose_index(maps: &Path, stage: &str) -> HashMap<String, std::path::PathBuf> {
+    let mut index = HashMap::new();
+    let Some(folder) = find(maps, &format!("{stage}_textures")) else { return index };
+    let mut stack = vec![folder];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let mut paths: Vec<std::path::PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        paths.sort();
+        for path in paths {
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.file_name().and_then(|name| name.to_str()).is_some_and(is_image) {
+                if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {
+                    index.entry(stem.to_ascii_lowercase()).or_insert(path);
+                }
+            }
+        }
+    }
+    index
+}
+
 /// The entry of `parent` named `name`, ignoring case: the phone's storage is not the place to bet on a case.
 pub fn find(parent: &Path, name: &str) -> Option<std::path::PathBuf> {
     std::fs::read_dir(parent)
@@ -409,20 +451,25 @@ pub fn folder_detail(maps: &Path, stage: &str) -> Vec<String> {
         "textures: folder {}: {} subfolders ({}), {} files at the top ({}), {} in all",
         folder.display(),
         dirs.len(),
-        dirs.iter().take(6).map(|d| d.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect::<Vec<_>>().join(", "),
+        dirs.iter()
+            .take(12)
+            .map(|d| d.file_name().unwrap_or_default().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(", "),
         files.len(),
-        files.iter().take(4).map(|f| short(f)).collect::<Vec<_>>().join(", "),
+        files.iter().take(20).map(|f| short(f)).collect::<Vec<_>>().join(", "),
         count_files(&folder)
     ));
-    for dir in dirs.iter().take(6) {
-        let mut inner: Vec<std::path::PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    for dir in dirs.iter().take(12) {
+        let mut inner: Vec<std::path::PathBuf> =
+            std::fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
         inner.sort();
         lines.push(format!(
             "textures: folder {}/{}: {} files, first {}",
             folder.file_name().unwrap_or_default().to_string_lossy(),
             dir.file_name().unwrap_or_default().to_string_lossy(),
             inner.len(),
-            inner.iter().take(4).map(|f| short(f)).collect::<Vec<_>>().join(", ")
+            inner.iter().take(20).map(|file| short(file)).collect::<Vec<_>>().join(", ")
         ));
     }
     lines
@@ -464,20 +511,10 @@ pub fn describe(maps: &Path) -> Vec<String> {
             archives.push((name, path));
         }
     }
-    for (name, path) in &folders {
-        let mut count = 0;
-        let mut stack = vec![path.clone()];
-        while let Some(dir) = stack.pop() {
-            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    stack.push(path);
-                } else {
-                    count += 1;
-                }
-            }
-        }
-        lines.push(format!("textures: folder {name}: {count} files"));
+    // The names only: counting every picture in every stage's folder is a walk of thousands of files on the phone's
+    // storage, and it ran on every start. The chosen stage's own folder is counted, in `folder_detail`.
+    for (name, _) in &folders {
+        lines.push(format!("textures: folder {name}"));
     }
     for (name, path) in &archives {
         let count = rbr_formats::rbz::open(path).map_or_else(|_| "unreadable".to_owned(), |zip| zip.len().to_string());
@@ -675,12 +712,16 @@ pub fn load(maps: &Path, stage: &str, sections: &[rbr_formats::ini::Section], id
     // so a case or a separator that differs from what the desktop writes cannot hide a texture.
     let mut index: HashMap<String, String> = HashMap::new();
     if let Some(zip) = &mut zip {
-        let stored: Vec<String> =
-            zip.file_names().filter_map(|name| name.ok()).map(|name| name.into_owned()).collect();
+        let stored: Vec<String> = zip.file_names().filter_map(|name| name.ok()).map(|name| name.into_owned()).collect();
         for entry in &stored {
             index.entry(normal(entry)).or_insert_with(|| entry.clone());
         }
         loaded.entries = stored.iter().take(40).cloned().collect();
+    }
+    // Every picture in the stage's folder, by stem: the weather and wear subfolders are whatever the install has.
+    let folder = loose_index(maps, stage);
+    if !folder.is_empty() {
+        loaded.folder = folder.len();
     }
     let mut textures = HashMap::new();
     for &id in ids {
@@ -711,13 +752,22 @@ pub fn load(maps: &Path, stage: &str, sections: &[rbr_formats::ini::Section], id
                 (bytes, entry)
             }
             _ => {
-                let Some(path) = wanted.iter().find_map(|candidate| loose(maps, candidate)) else {
+                // The folder the install has, by the material's stem, whatever subfolders it keeps it in; the listed
+                // candidates come second, for a layout whose folders are not under the stage's own folder.
+                let by_stem = rbr_formats::stage_textures::stem(name).to_ascii_lowercase();
+                let found = folder
+                    .get(&by_stem)
+                    .cloned()
+                    .or_else(|| wanted.iter().find_map(|candidate| loose(maps, candidate)));
+                let Some(path) = found else {
                     loaded.skipped.push(format!(
-                        "texture {id} ({name}): {} and no file among {} tried, e.g. {}",
+                        "texture {id} ({name}): {} and no {by_stem} among {} files of the folder, nor among {} paths \
+                         tried, e.g. {}",
                         match &archive {
                             Some(path) => format!("no entry in {}", path.display()),
                             None => format!("no {stage}_textures.rbz in {}", maps.display()),
                         },
+                        folder.len(),
                         wanted.len(),
                         wanted[0]
                     ));
@@ -827,6 +877,28 @@ mod tests {
         assert!(all.contains("GRASS01.dds (1 KiB)"), "{all}");
         assert!(all.contains("ROAD01.dds (2 KiB)"), "{all}");
         assert_eq!(count_files(&maps.join("TRACK-9_O_Textures")), 2);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// The wear folders are whatever the install ships: a picture in `wet/normal` is found, though no list of
+    /// candidates names that pair, and it is found before the listed paths are tried.
+    #[test]
+    fn the_folder_walk_finds_a_picture_in_any_subfolder() {
+        let root = std::env::temp_dir().join(format!("rbr-android-walk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let maps = root.join("Maps");
+        let wear = maps.join("track-9_O_textures").join("wet").join("normal");
+        std::fs::create_dir_all(&wear).expect("the folder");
+        std::fs::write(wear.join("Road01.dds"), dds_dxt1(4, 4, &dxt1_grey(128))).expect("a picture");
+
+        let index = loose_index(&maps, "track-9_O");
+        assert_eq!(index.len(), 1, "{index:?}");
+        assert!(index.contains_key("road01"), "the stem is matched ignoring case: {index:?}");
+
+        let sections = rbr_formats::ini::parse("[TextureInfo]\nTexture0 = ROAD01\n").expect("the ini");
+        let loaded = load(&maps, "track-9_O", &sections, &[0]);
+        assert_eq!(loaded.loaded, 1, "{}", loaded.report());
+        assert_eq!(loaded.folder, 1, "one picture in the folder");
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -1026,12 +1098,13 @@ mod tests {
     fn a_missing_archive_is_reported_and_loads_nothing() {
         let install = std::env::temp_dir().join(format!("rbr-textures-{}", std::process::id()));
         std::fs::create_dir_all(&install).expect("a folder");
-        let sections = rbr_formats::ini::parse("[TextureInfo]\nTexture1 = ROAD01\nTexture2 = GRASS\n").expect("the ini");
+        let sections =
+            rbr_formats::ini::parse("[TextureInfo]\nTexture1 = ROAD01\nTexture2 = GRASS\n").expect("the ini");
         let loaded = load(&install, "track-4_E", &sections, &[1, 2]);
         assert_eq!(loaded.loaded, 0);
         assert!(loaded.textures.is_empty());
         assert!(loaded.report().contains("no track-4_E_textures.rbz in"), "{}", loaded.report());
-        assert!(loaded.report().contains("no file among"), "{}", loaded.report());
+        assert!(loaded.report().contains("among 0 files of the folder"), "{}", loaded.report());
         std::fs::remove_dir_all(&install).ok();
     }
 }

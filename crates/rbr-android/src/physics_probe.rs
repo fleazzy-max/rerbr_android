@@ -25,6 +25,7 @@ const EXE: &str = "RichardBurnsRally_1.02.exe";
 pub fn probe(install: &Path, stage: &str, car: u32, tyre: u32) -> Result<Vec<String>, String> {
     let exe = install.join(EXE);
     let data = Data::new(install, exe.exists().then_some(exe));
+    let mut lines = stage_world(&data, stage);
     let started = Instant::now();
     let stage_data = rbr_standalone::stage::stage_data(&data, stage, car)?;
     let read_ms = started.elapsed().as_millis();
@@ -46,7 +47,7 @@ pub fn probe(install: &Path, stage: &str, car: u32, tyre: u32) -> Result<Vec<Str
     let end = rbr_physics::step::read::car_pose(&playback.runner).position;
 
     let finite = |p: [f32; 3]| p.iter().all(|v| v.is_finite());
-    Ok(vec![
+    lines.extend([
         format!(
             "the game's physics booted: map {} ({}), car {car}, tyre {tyre}; the stage read in {read_ms} ms, the boot \
              in {boot_ms} ms",
@@ -67,7 +68,63 @@ pub fn probe(install: &Path, stage: &str, car: u32, tyre: u32) -> Result<Vec<Str
             end[2],
             if finite(start) && finite(end) { "" } else { " - NOT FINITE, the boot did not settle" }
         ),
-    ])
+        format!("RSS after the boot and {STEPS} steps: {} MiB", crate::perf::rss_mib()),
+    ]);
+    Ok(lines)
+}
+
+/// What the stage's physics world is made of, read without booting it: the `.col` collision image, the `.mat` material
+/// table and the `.trk` collision meshes with their placements — the trees, poles and walls that stop a car.
+///
+/// Log only: nothing here drives anything. A file that cannot be read is a line, not an error, so the boot still runs.
+fn stage_world(data: &Data, stage: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let rss = crate::perf::rss_mib();
+    for (extension, what) in [("col", "collision image"), ("mat", "material table"), ("trk", "collision meshes")] {
+        let started = Instant::now();
+        match rbr_formats::stage_files::read(data, stage, extension) {
+            Ok(bytes) => lines.push(format!(
+                "{what}: {stage}.{extension}, {} KiB read in {} ms",
+                bytes.len() / 1024,
+                started.elapsed().as_millis()
+            )),
+            Err(e) => lines.push(format!("{what}: {stage}.{extension}: {e}")),
+        }
+    }
+    if let Ok(bytes) = rbr_formats::stage_files::read(data, stage, "mat") {
+        match rbr_formats::mat::parse(&bytes) {
+            Ok(mat) => lines.push(format!("material table: {} entries", mat.entries.len())),
+            Err(e) => lines.push(format!("material table: {e:?}")),
+        }
+    }
+    if let Ok(bytes) = rbr_formats::stage_files::read(data, stage, "trk") {
+        match rbr_formats::trk::parse(&bytes) {
+            Ok(trk) => {
+                let mut meshes = 0;
+                let mut placements = 0;
+                let mut static_meshes = 0;
+                let mut drive_line = 0;
+                for chunk in &trk.chunks {
+                    match &chunk.payload {
+                        rbr_formats::trk::ChunkPayload::CollisionMeshes(data) => {
+                            meshes += data.meshes.len();
+                            static_meshes += data.meshes.iter().filter(|mesh| mesh.is_static()).count();
+                            placements += data.meshes.iter().map(|mesh| mesh.objects.len()).sum::<usize>();
+                        }
+                        rbr_formats::trk::ChunkPayload::DriveLine(data) => drive_line += data.records.len(),
+                        rbr_formats::trk::ChunkPayload::Opaque => {}
+                    }
+                }
+                lines.push(format!(
+                    "collision meshes: {meshes} ({static_meshes} static), {placements} placements, {drive_line} \
+                     drive-line points"
+                ));
+            }
+            Err(e) => lines.push(format!("collision meshes: {e:?}")),
+        }
+    }
+    lines.push(format!("RSS after reading the stage's world: {} MiB (was {rss} MiB)", crate::perf::rss_mib()));
+    lines
 }
 
 /// Boots and steps the game's physics on a thread of its own, with a panic or a failed boot as a line in the log.

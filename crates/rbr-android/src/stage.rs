@@ -152,6 +152,46 @@ pub struct Loaded {
     pub start_forward: Option<[f32; 3]>,
 }
 
+/// What each of the stage's materials is: its triangles, its share of the stage, the picture `[TextureInfo]` names
+/// for it, and the average colour of that picture.
+///
+/// A white ground is either a picture that is white or a material with no picture at all, and the two need opposite
+/// fixes: this line is what tells them apart. Sorted by triangles, so the ground is at the top.
+pub fn material_report(
+    materials: &[u32],
+    pictures: &std::collections::HashMap<u32, crate::textures::Texture>,
+    names: &std::collections::HashMap<u32, String>,
+) -> Vec<String> {
+    let mut counts: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
+    for material in materials {
+        *counts.entry(*material).or_default() += 1;
+    }
+    let mut order: Vec<(u32, usize)> = counts.into_iter().collect();
+    order.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let total = materials.len().max(1);
+    order
+        .into_iter()
+        .map(|(id, triangles)| {
+            let share = 100.0 * triangles as f32 / total as f32;
+            let name = match names.get(&id) {
+                Some(name) => name.clone(),
+                None if id == u32::MAX => "no texture on its draw".to_owned(),
+                None => format!("no TextureInfo entry for {id}"),
+            };
+            match pictures.get(&id) {
+                Some(picture) => {
+                    let [r, g, b] = picture.average();
+                    format!(
+                        "{id}: {triangles} triangles ({share:.1}%), {name}, {}x{}, average colour {r:.2} {g:.2} {b:.2}",
+                        picture.width, picture.height
+                    )
+                }
+                None => format!("{id}: {triangles} triangles ({share:.1}%), {name}, NO PICTURE - it keeps its tint"),
+            }
+        })
+        .collect()
+}
+
 impl Loaded {
     /// The diagnostic view: the eye on a diagonal above the stage's box, looking at its centre, far enough that the
     /// whole box fits the vertical field of view (the narrow one on the activity's locked landscape surface).
@@ -661,6 +701,31 @@ pub fn prefer_textured(install: &Path, ids: &[String], limit: usize) -> (Option<
 
 #[cfg(test)]
 mod tests {
+    /// The report names the ground first and says, for each material, whether it got a picture and what colour that
+    /// picture is: a white ground with a white picture needs a different fix from a ground with no picture at all.
+    #[test]
+    fn the_material_report_names_each_material_its_picture_and_its_colour() {
+        let mut pictures = std::collections::HashMap::new();
+        pictures.insert(
+            7,
+            crate::textures::Texture { width: 2, height: 1, levels: vec![vec![255, 255, 255, 255, 0, 0, 0, 255]] },
+        );
+        let mut names = std::collections::HashMap::new();
+        names.insert(7, "ROAD01.dds".to_owned());
+        let materials = [7u32, 7, u32::MAX];
+        let lines = material_report(&materials, &pictures, &names);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[0].starts_with("7: 2 triangles (66.7%), ROAD01.dds, 2x1, average colour 0.50 0.50 0.50"),
+            "{}",
+            lines[0]
+        );
+        assert!(lines[1].contains("no texture on its draw"), "{}", lines[1]);
+        assert!(lines[1].contains("NO PICTURE"), "{}", lines[1]);
+    }
+
+    #[test]
+    fn nothing_here() {}
     use super::*;
     use rbr_formats::lbs;
     use std::path::PathBuf;

@@ -38,6 +38,9 @@ pub struct Loaded {
     pub pictures: HashMap<u32, crate::textures::Texture>,
     /// What the picture reading left out, one line each, for the log.
     pub picture_notes: Vec<String>,
+    /// The meshes and faces the car does not draw, one line each, for the log: the ghost set, the null material and
+    /// the loader's dropped parts, with their triangles.
+    pub skipped: Vec<String>,
     /// Every material the model's triangles carry, one line each: its face name, its triangles, and the picture it got
     /// or why it has none. The car's panels that came out untextured on the phone are named here.
     pub materials: Vec<String>,
@@ -56,7 +59,7 @@ pub fn probe(install: &std::path::Path, name: &str) -> Result<Loaded, String> {
         .ok_or_else(|| format!("{}: not under {}", entry.file_name, install.display()))?;
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let elements = sgc::parse(&bytes).map_err(|e| format!("sgc::parse on {}: {e}", path.display()))?;
-    let geometry = drawable(&elements);
+    let (geometry, skipped) = drawable(&elements);
     let meshes = elements.iter().filter(|element| matches!(element, sgc::Element::Mesh(_))).count();
     let (pictures, picture_notes, materials) = pictures(install, &entry, &elements);
     let lift = lift(&geometry);
@@ -68,6 +71,7 @@ pub fn probe(install: &std::path::Path, name: &str) -> Result<Loaded, String> {
         pictures,
         picture_notes,
         materials,
+        skipped,
         lift,
     })
 }
@@ -138,11 +142,7 @@ struct Material {
 /// A mesh's part is the `<car>.ini` section named after its node, and its faces' materials are that part's face blocks
 /// in face order. A mesh with no part, or a material with no diffuse bitmap, is reported with the reason: those are the
 /// panels that keep their tint on the screen, and the log has to name them.
-fn picture_paths(
-    elements: &[sgc::Element],
-    parts: &[ini::Section],
-    shaders: &[ini::Section],
-) -> Vec<Material> {
+fn picture_paths(elements: &[sgc::Element], parts: &[ini::Section], shaders: &[ini::Section]) -> Vec<Material> {
     let mut materials: Vec<Material> = Vec::new();
     let mut seen: HashMap<u32, usize> = HashMap::new();
     for element in elements {
@@ -217,11 +217,18 @@ fn names(file_name: &str, name: &str) -> bool {
 /// the doors it undoes the node's rotation. Without it the parts whose block is not the identity stand away from the
 /// car — which is what the first run on the phone showed. A face's name is its material, so the model's panels are told
 /// apart before its pictures are read.
-pub fn drawable(elements: &[sgc::Element]) -> Drawable {
+pub fn drawable(elements: &[sgc::Element]) -> (Drawable, Vec<String>) {
     let chained = sgc::chained_worlds(elements);
+    let parents = parents_of(elements);
     let mut out = Drawable::default();
+    let mut skipped = Vec::new();
     for element in elements {
         let sgc::Element::Mesh(mesh) = element else { continue };
+        if let Some((at, reason)) = skipped_part(&mesh.node, &parents) {
+            let triangles: u32 = mesh.faces.iter().map(|face| face.prim_count).sum();
+            skipped.push(format!("{} under {at}: {triangles} triangles, {reason}", mesh.node.name));
+            continue;
+        }
         let world = chained.get(&mesh.node.id).copied().unwrap_or(mesh.node.world);
         let placement = part_to_car(world, mesh.node.transform.words());
         let base = out.positions.len() as u32;
@@ -229,25 +236,97 @@ pub fn drawable(elements: &[sgc::Element]) -> Drawable {
             out.positions.push(apply(&placement, vertex.position));
             out.uvs.push(mesh.uvs.get(index).copied().unwrap_or([0.0; 2]));
         }
-        // The mesh's first triangle in the combined list: `materials` counts triangles, `indices` counts vertices.
-        let first = out.indices.len() / 3;
-        for triangle in &mesh.triangles {
-            out.indices.extend(triangle.iter().map(|index| base + u32::from(*index)));
-        }
-        // A face covers a run of the mesh's own triangles, `start_index` being an offset into them (`start_index / 3`
-        // triangles in, as the desktop reads it). Its name is their material.
-        out.materials.resize(out.indices.len() / 3, u32::MAX);
+        // Each triangle's material, by the face whose run covers it: `start_index` is an offset into the mesh's own
+        // triangles (`start_index / 3` triangles in, as the desktop reads it) and the face's name is their material.
+        let mut names: Vec<Option<&str>> = vec![None; mesh.triangles.len()];
         for face in &mesh.faces {
             let count = face.prim_count as usize;
-            let start = (face.start_index as usize).checked_div(3).map(|at| first + at);
-            let Some(start) = start.filter(|_| face.start_index as usize % 3 == 0) else { continue };
-            let end = (start + count).min(out.materials.len());
+            let start = (face.start_index as usize).checked_div(3).filter(|_| face.start_index as usize % 3 == 0);
+            let Some(start) = start else { continue };
+            let end = (start + count).min(names.len());
             if start < end {
-                out.materials[start..end].fill(hash(&face.name));
+                names[start..end].fill(Some(face.name.as_str()));
             }
         }
+        // The ghost set and the null material are in the model but are not the car: drawn as they are, the ghost's
+        // inflated shell covers the paint (the pink bonnet on the phone) and the null faces have no picture to name.
+        let mut dropped: Vec<(&str, u32)> = Vec::new();
+        for (triangle, triangle_indices) in mesh.triangles.iter().enumerate() {
+            let name = names[triangle];
+            if skip_material(name.unwrap_or_default()).is_some() {
+                let name = name.unwrap_or_default();
+                match dropped.iter_mut().find(|(dropped, _)| *dropped == name) {
+                    Some((_, count)) => *count += 1,
+                    None => dropped.push((name, 1)),
+                }
+                continue;
+            }
+            out.indices.extend(triangle_indices.iter().map(|index| base + u32::from(*index)));
+            out.materials.push(name.map_or(u32::MAX, hash));
+        }
+        for (name, triangles) in dropped {
+            skipped.push(format!("{name}: {triangles} triangles, {}", skip_material(name).unwrap_or("not drawn")));
+        }
     }
-    out
+    (out, skipped)
+}
+
+/// Every node of the model by its id: a mesh's node names its part, and its ancestors name the set it belongs to.
+fn parents_of(elements: &[sgc::Element]) -> HashMap<i32, &sgc::Node> {
+    let mut nodes = HashMap::new();
+    for element in elements {
+        match element {
+            sgc::Element::Mesh(mesh) => nodes.insert(mesh.node.id, &mesh.node),
+            sgc::Element::Node(node) => nodes.insert(node.id, node),
+            _ => None,
+        };
+    }
+    nodes
+}
+
+/// The first ancestor-or-self of `node` whose name puts it in a set the car is not drawn from, with its reason.
+fn skipped_part<'a>(node: &'a sgc::Node, nodes: &HashMap<i32, &'a sgc::Node>) -> Option<(&'a str, &'static str)> {
+    let mut current = Some(node);
+    for _ in 0..64 {
+        let at = current?;
+        if let Some(reason) = skip_part(&at.name) {
+            return Some((at.name.as_str(), reason));
+        }
+        current = nodes.get(&at.parent).copied();
+    }
+    None
+}
+
+/// Why a mesh is not part of the car, when it is not: the sets the desktop's `car/parts.rs` never draws with the body.
+///
+/// The ghost set is the replay ghost (`ghost_`), inflated so it never z-fights, and drawn over the paint it hid the
+/// car's own panels on the phone. The overlays and planes (`texture_`, `Plane_`) are quads the game composes itself, and
+/// the `k_`/`d_` parts are the ones the loader drops.
+fn skip_part(node: &str) -> Option<&'static str> {
+    const SKIPPED: [(&str, &str); 5] = [
+        ("ghost_", "the ghost set, drawn only as the replay ghost"),
+        ("texture_", "an overlay quad"),
+        ("plane_", "a plane quad"),
+        ("k_", "a part the loader drops"),
+        ("d_", "a part the loader drops"),
+    ];
+    SKIPPED
+        .iter()
+        .find(|(prefix, _)| node.get(..prefix.len()).is_some_and(|start| start.eq_ignore_ascii_case(prefix)))
+        .map(|(_, reason)| *reason)
+}
+
+/// Why a face's material is not drawn, when it is not: the ghost's own material, the null material, and a face that
+/// names nothing at all.
+fn skip_material(name: &str) -> Option<&'static str> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Some("a face with no material");
+    }
+    if name.len() >= 7 && name[..7].eq_ignore_ascii_case("ghost::") {
+        return Some("the ghost set's material");
+    }
+    name.eq_ignore_ascii_case("null").then_some("the null material")
 }
 
 /// A 4x4 matrix in the column-vector convention: `m[row][column]`, the translation in the last column.
@@ -456,20 +535,7 @@ mod tests {
         // The identity block: no translation, no rotation, no scale. The field order is `words`': translation, angle
         // and axis, scale, second angle and axis.
         b.extend(f32s(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0]));
-        b.extend(f32s(&[
-            1.0,
-            0.0,
-            0.0,
-            translation[0],
-            0.0,
-            1.0,
-            0.0,
-            translation[1],
-            0.0,
-            0.0,
-            1.0,
-            translation[2],
-        ]));
+        b.extend(f32s(&[1.0, 0.0, 0.0, translation[0], 0.0, 1.0, 0.0, translation[1], 0.0, 0.0, 1.0, translation[2]]));
         b
     }
 
@@ -513,7 +579,8 @@ mod tests {
             (rbr_formats::sgc::KIND_GEOMETRY, 1, mesh_body(10, 2, [1.0, 0.0, 0.0], "external::carpaint")),
         ]);
         let elements = sgc::parse(&bytes).expect("a synthetic model parses");
-        let drawable = drawable(&elements);
+        let (drawable, skipped) = drawable(&elements);
+        assert!(skipped.is_empty(), "the body is drawn: {skipped:?}");
         assert_eq!(drawable.positions.len(), 3, "the mesh's three vertices");
         // (3, 0, 0) from the part and (1, 0, 0) from the mesh: the root's (7, 8, 9) is the car's origin, not an offset.
         assert_eq!(drawable.positions[0], [4.0, 0.0, 0.0]);
@@ -570,7 +637,8 @@ mod tests {
             (sgc::KIND_GEOMETRY, 1, mesh_body(10, 1, [0.0; 3], "external::carpaint")),
             (sgc::KIND_GEOMETRY, 1, mesh_body(11, 1, [1.0, 0.0, 0.0], "external::glass")),
         ]);
-        let drawable = drawable(&sgc::parse(&bytes).expect("a synthetic model parses"));
+        let (drawable, skipped) = drawable(&sgc::parse(&bytes).expect("a synthetic model parses"));
+        assert!(skipped.is_empty(), "{skipped:?}");
         assert_eq!(drawable.triangles(), 2);
         assert_eq!(drawable.materials, vec![hash("external::carpaint"), hash("external::glass")]);
         assert!(!drawable.materials.contains(&u32::MAX), "no triangle is left without a material");
@@ -578,8 +646,40 @@ mod tests {
 
     #[test]
     fn a_model_with_no_meshes_is_an_empty_drawable() {
-        let drawable = drawable(&[]);
+        let (drawable, skipped) = drawable(&[]);
+        assert!(skipped.is_empty());
         assert!(drawable.positions.is_empty() && drawable.indices.is_empty());
         assert_eq!(drawable.triangles(), 0);
+    }
+
+    /// The ghost set is in the model and is not the car: drawn with the body, its inflated shell covered the paint —
+    /// the pink bonnet and the wrong roof on the phone. Its triangles are not drawn, and the log says which mesh it was.
+    #[test]
+    fn the_ghost_set_and_the_null_material_are_not_drawn() {
+        let bytes = file(&[
+            (sgc::KIND_HELPER, SUBTYPE_HELPER, node_body("car", 1, -1, [0.0; 3])),
+            (sgc::KIND_GEOMETRY, 1, mesh_body(10, 1, [0.0; 3], "external::carpaint")),
+            (sgc::KIND_GEOMETRY, 1, mesh_body(11, 1, [0.0; 3], "ghost:: ghost")),
+            (sgc::KIND_GEOMETRY, 1, mesh_body(12, 1, [0.0; 3], "null")),
+        ]);
+        let (drawable, skipped) = drawable(&sgc::parse(&bytes).expect("a synthetic model parses"));
+        assert_eq!(drawable.triangles(), 1, "only the paint is drawn");
+        assert_eq!(drawable.materials, vec![hash("external::carpaint")]);
+        let log = skipped.join(" | ");
+        assert!(log.contains("ghost:: ghost: 1 triangles"), "{log}");
+        assert!(log.contains("null: 1 triangles"), "{log}");
+    }
+
+    /// A mesh the desktop never draws with the body is dropped whole, by its node name, and named in the log.
+    #[test]
+    fn a_ghost_part_is_dropped_by_its_node_name() {
+        let bytes = file(&[
+            (sgc::KIND_HELPER, SUBTYPE_HELPER, node_body("car", 1, -1, [0.0; 3])),
+            (sgc::KIND_HELPER, SUBTYPE_HELPER, node_body("ghost_body", 2, 1, [0.0; 3])),
+            (sgc::KIND_GEOMETRY, 1, mesh_body(10, 2, [0.0; 3], "external::carpaint")),
+        ]);
+        let (drawable, skipped) = drawable(&sgc::parse(&bytes).expect("a synthetic model parses"));
+        assert_eq!(drawable.triangles(), 0, "the ghost's mesh is not drawn");
+        assert!(skipped.iter().any(|line| line.contains("under ghost_body: 1 triangles")), "{skipped:?}");
     }
 }

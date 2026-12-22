@@ -127,6 +127,11 @@ fn run(install: PathBuf, setting: Option<String>, survey: bool, send: &Sender<Re
     let install = install.clone();
     let started = Instant::now();
     let loaded = stage_textures(Some(&install), Some(&key), &materials);
+    if let Some(maps) = crate::stage::maps_dir(&install) {
+        for line in stage_materials(&maps, &key, &materials, &loaded) {
+            crate::logging::info(&format!("stage material: {line}"));
+        }
+    }
     let ms = started.elapsed().as_millis();
     let mut distinct = materials.clone();
     distinct.sort_unstable();
@@ -146,6 +151,13 @@ fn run(install: PathBuf, setting: Option<String>, survey: bool, send: &Sender<Re
     }
 }
 
+/// The stage's materials against the pictures they got: one line each, the ground first.
+pub fn stage_materials(maps: &Path, key: &str, materials: &[u32], loaded: &crate::textures::Loaded) -> Vec<String> {
+    let sections = stage_ini(maps, key);
+    let names = crate::textures::texture_names(&sections);
+    crate::stage::material_report(materials, &loaded.textures, &names)
+}
+
 pub fn stage_textures(install: Option<&Path>, key: Option<&str>, materials: &[u32]) -> crate::textures::Loaded {
     let (Some(install), Some(key)) = (install, key) else {
         crate::logging::info("textures: no stage key to look up, every material keeps its tint");
@@ -163,9 +175,6 @@ pub fn stage_textures(install: Option<&Path>, key: Option<&str>, materials: &[u3
     }
     // The stage's own folder, in the shape it actually has: subfolders and the first files in each.
     for line in crate::textures::folder_detail(&maps, key) {
-        crate::logging::info(&line);
-    }
-    for line in crate::textures::survey(&maps, install) {
         crate::logging::info(&line);
     }
     let sections = stage_ini(&maps, key);
@@ -196,9 +205,7 @@ fn stage_ini(maps: &std::path::Path, key: &str) -> Vec<rbr_formats::ini::Section
         std::fs::read_dir(maps).ok().into_iter().flatten().flatten().map(|entry| entry.path()).collect();
     let path = wanted.iter().find_map(|want| {
         entries.iter().find(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.eq_ignore_ascii_case(want))
+            path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.eq_ignore_ascii_case(want))
         })
     });
     let Some(path) = path else {
@@ -224,4 +231,3 @@ fn stage_ini(maps: &std::path::Path, key: &str) -> Vec<rbr_formats::ini::Section
         }
     }
 }
-
