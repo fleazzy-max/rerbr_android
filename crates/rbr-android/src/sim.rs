@@ -125,8 +125,10 @@ pub fn placed(position: [f32; 3], orientation: [f32; 4], speed: f32, step: u32) 
     let swap = |v: [f32; 3]| [v[0], v[2], v[1]];
     let rotation = quaternion_matrix(orientation);
     let axis = |column: [f32; 3]| swap(multiply(rotation, column));
-    // The body's nose is its +x and its up is its +z (the car model's own frame, `model_to_body`).
-    let forward = axis([1.0, 0.0, 0.0]);
+    // The body's nose is its -y and its up is its +z: `rbr-render`'s `model_to_body` maps the car model's front (-z) to
+    // the body's -y, and the y-z swap below undoes that mirror, so a body at rest faces the stage's -z. Reading +x here
+    // drew every car a quarter turn to the right of where it was going, camera and all.
+    let forward = axis([0.0, -1.0, 0.0]);
     let up = axis([0.0, 0.0, 1.0]);
     Placed {
         position: swap(position),
@@ -177,20 +179,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_level_car_faces_its_own_nose_and_stands_on_its_own_up() {
+    fn a_level_car_faces_the_stage_where_the_desktop_faces_it() {
+        // The desktop's own composition, `physics_to_stage * physics_pose * model_to_body`, puts a car at rest with its
+        // nose along the stage's -z, its up along +y and its right along +x. The phone has to agree, or the picture and
+        // the car disagree about which way is forward.
         let place = placed([-1144.4, -1420.3, -26.9], [0.0, 0.0, 0.0, 1.0], 0.0, 0);
         assert_eq!(place.position, [-1144.4, -26.9, -1420.3], "the physics z is the stage's height");
-        assert!((place.up[1] - 1.0).abs() < 1.0e-6, "up is y: {:?}", place.up);
-        assert!((place.yaw - std::f32::consts::FRAC_PI_2).abs() < 1.0e-6, "a body +x nose is the stage's +x");
+        assert_eq!(place.up, [0.0, 1.0, 0.0]);
+        assert!(place.yaw.abs() < 1.0e-6, "a car at rest faces -z: yaw {} rad", place.yaw);
     }
 
     #[test]
     fn a_quarter_turn_of_the_body_turns_the_drawn_car_a_quarter_turn() {
-        // Half the angle, because a quaternion is half the rotation.
-        let (sin, cos) = (std::f32::consts::FRAC_PI_4).sin_cos();
+        // Half the angle, because a quaternion is half the rotation. A turn to the body's left about up takes the nose
+        // from -y to -x, which is the stage's -x: a quarter turn of the drawn car to its left.
+        let (sin, cos) = (-std::f32::consts::FRAC_PI_4).sin_cos();
         let place = placed([0.0; 3], [0.0, 0.0, sin, cos], 0.0, 0);
-        // The turn is a half turn of the drawn car, whose nose started along +x: either sign of pi is that heading.
-        assert!((place.yaw.abs() - std::f32::consts::PI).abs() < 1.0e-5, "yaw {} rad", place.yaw);
+        assert!((place.yaw + std::f32::consts::FRAC_PI_2).abs() < 1.0e-5, "yaw {} rad", place.yaw);
         assert!((place.up[1] - 1.0).abs() < 1.0e-6, "a turn about up leaves up alone: {:?}", place.up);
     }
 

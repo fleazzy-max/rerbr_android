@@ -13,6 +13,7 @@ pub const TEMPLATE: &str = "\
 # game = /storage/emulated/0/Games/Richard Burns Rally    the folder holding Cars/ and Maps/
 # stage_camera = 1.0  how far behind the stage start the eye sits: 0.25 close, 4 far, 1 is six metres
 # physics = off       keep the app's own bicycle model instead of the game's own physics
+# tyre = 0            the physics' tyre: 0-2 tarmac, 3-5 gravel, 6 snow (default: the game's table by map number)
 # crash_test = 1      raises SIGSEGV two seconds after the first frame, to check the crash log
 # present = fifo      fifo (vsync), mailbox or immediate; the last two are for measuring, not for playing
 ";
@@ -47,6 +48,15 @@ pub fn stage_camera(text: &str) -> f32 {
         .map_or(crate::stage::FRAMING, |value| {
             value.clamp(*crate::stage::FRAMING_RANGE.start(), *crate::stage::FRAMING_RANGE.end())
         })
+}
+
+/// `tyre = 0` in `settings.txt`: the tyre the game's physics races on, `0`-`2` tarmac, `3`-`5` gravel, `6` snow.
+///
+/// The game's own table picks it from the stage's map number (`boot::surface`), which is retail RBR's numbering: an RSF
+/// or BTB install may number its stages differently, and a snow tyre on tarmac slides everywhere. This is the way to
+/// test another surface without a rebuild; a missing or out-of-range value keeps the table's choice.
+pub fn tyre(text: &str) -> Option<u32> {
+    value(text, "tyre").and_then(|value| value.trim().parse::<u32>().ok()).filter(|tyre| *tyre <= 6)
 }
 
 /// `stage = track-24_O` in `settings.txt`: the stage to read instead of the list's first.
@@ -103,6 +113,17 @@ pub fn set(text: &str, key: &str, value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tyre_is_a_number_from_0_to_6_or_the_tables_choice() {
+        assert_eq!(tyre("tyre = 0\n"), Some(0));
+        assert_eq!(tyre("tyre = 6"), Some(6));
+        assert_eq!(tyre("tyre=4 "), Some(4), "spaces are the file's, not the value's");
+        assert_eq!(tyre("tyre = 7"), None, "there is no tyre seven: the game's own table picks");
+        assert_eq!(tyre("tyre = snow"), None);
+        assert_eq!(tyre("tyre = -1"), None);
+        assert_eq!(tyre(""), None);
+    }
 
     #[test]
     fn reads_a_value_by_key() {

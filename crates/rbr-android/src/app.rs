@@ -101,6 +101,7 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
     shell.stage_setting = settings_text.as_deref().and_then(settings::stage);
     shell.survey_on = settings_text.as_deref().is_some_and(settings::survey);
     shell.physics_on = settings_text.as_deref().is_none_or(|text| !settings::off(text, "physics"));
+    shell.tyre = settings_text.as_deref().and_then(settings::tyre);
     logging::info(&format!(
         "stage setting: {} (stage = in settings.txt)",
         shell.stage_setting.as_deref().unwrap_or("none, the first stage whose textures exist")
@@ -109,6 +110,10 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
     logging::info(&format!(
         "physics: the game's own physics {} (physics = off in settings.txt keeps the app's own model)",
         if shell.physics_on { "drives the car" } else { "is off, the app's own model drives" }
+    ));
+    logging::info(&format!(
+        "physics: tyre {} (tyre = in settings.txt)",
+        shell.tyre.map_or_else(|| "the game's own table picks it".to_owned(), |tyre| tyre.to_string())
     ));
     shell.stage_line = "stage: none".to_owned();
     shell.car_line = "car: none".to_owned();
@@ -210,7 +215,7 @@ struct Physics {
 impl Physics {
     /// Hands the stage and the car to the game's physics, once, on its own thread.
     #[cfg(all(target_os = "android", target_arch = "aarch64"))]
-    fn start(&mut self, install: std::path::PathBuf, stage: String, car: u32) {
+    fn start(&mut self, install: std::path::PathBuf, stage: String, car: u32, tyre: Option<u32>) {
         if self.asked {
             return;
         }
@@ -220,12 +225,12 @@ impl Physics {
              settings.txt keeps the app's own model"
         ));
         self.line = "physics: booting the game's own physics".to_owned();
-        self.driver = Some(crate::driver::Driver::start(install, stage, car));
+        self.driver = Some(crate::driver::Driver::start(install, stage, car, tyre));
     }
 
     /// Nothing to hand over where the game's physics is not built.
     #[cfg(not(all(target_os = "android", target_arch = "aarch64")))]
-    fn start(&mut self, _install: std::path::PathBuf, _stage: String, _car: u32) {}
+    fn start(&mut self, _install: std::path::PathBuf, _stage: String, _car: u32, _tyre: Option<u32>) {}
 
     /// Gives the physics this frame's thumbs and takes the pose it has given since the last frame.
     #[cfg(all(target_os = "android", target_arch = "aarch64"))]
@@ -339,6 +344,8 @@ struct Shell {
     physics_pose: Option<sim::Placed>,
     /// Whether the physics drives the car at all: `physics = off` in `settings.txt` keeps the bicycle model.
     physics_on: bool,
+    /// The tyre the player asked for (`tyre =`), else the game's own table's choice.
+    tyre: Option<u32>,
     /// The stage camera's distance multiplier (`stage_camera` in `settings.txt`), read at every start.
     stage_camera: f32,
     /// The stage whose files read (`track-4_E`) and the install root it was read under. The texture archive and the
@@ -888,7 +895,7 @@ impl Shell {
         else {
             return;
         };
-        self.physics.start(install, stage, car.index as u32);
+        self.physics.start(install, stage, car.index as u32, self.tyre);
     }
 
     /// Whether the scene already holds the car: a rebuilt scene holds nothing until it is uploaded again.

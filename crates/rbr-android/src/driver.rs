@@ -77,7 +77,7 @@ pub struct Driver {
 
 impl Driver {
     /// Boots the game's physics for `stage` in `car` on a thread of its own and drives it until the driver is dropped.
-    pub fn start(install: PathBuf, stage: String, car: u32) -> Driver {
+    pub fn start(install: PathBuf, stage: String, car: u32, tyre: Option<u32>) -> Driver {
         let driver = Driver {
             inputs: Arc::new(Mutex::new(Inputs::default())),
             pose: Arc::new(Mutex::new(None)),
@@ -97,9 +97,9 @@ impl Driver {
         let spawned = std::thread::Builder::new().name("ngp-physics".to_owned()).spawn(move || {
             let handles = Handles { inputs, pose, failed, line, ready, quit };
             // The boot wants more stack than a thread's default, so this goes through the standalone's own guard.
-            if let Err(e) =
-                rbr_standalone::physics::run_guarded("the game's physics", || drive(&install, &stage, car, &handles))
-            {
+            if let Err(e) = rbr_standalone::physics::run_guarded("the game's physics", || {
+                drive(&install, &stage, car, tyre, &handles)
+            }) {
                 say(&format!("physics: {e}"));
                 *handles.failed.lock().expect("the failure slot") = Some(e);
             }
@@ -170,7 +170,7 @@ fn say(text: &str) {
 
 /// Boots the physics, then answers a payload every [`PERIOD`] until asked to stop, publishing the car's pose after
 /// each one and a line about the cost every second.
-fn drive(install: &PathBuf, stage: &str, car: u32, handles: &Handles) -> Result<(), String> {
+fn drive(install: &PathBuf, stage: &str, car: u32, tyre: Option<u32>, handles: &Handles) -> Result<(), String> {
     use rbr_gameplay::markers::MarkerSettings;
     use rbr_gameplay::weather::{self, Draws, Preset, Season};
     use rbr_standalone::boot::{self, Race};
@@ -191,13 +191,16 @@ fn drive(install: &PathBuf, stage: &str, car: u32, handles: &Handles) -> Result<
         .resolve("Root/physics.rbz")
         .ok_or("physics.rbz: not found in the game folder; the boot reads NGP 7.4.778's")?;
     let surface = boot::surface(stage_data.number);
-    let tyre = boot::default_tyre(surface);
+    // The game's own table picks the tyre by the retail map number, which an RSF or BTB install may not keep: the player
+    // can overrule it, and the line says which it was, because a snow tyre on tarmac slides and looks like a bug.
+    let tyre = tyre.unwrap_or_else(|| boot::default_tyre(surface));
+    let chosen = if tyre == boot::default_tyre(surface) { "the game's own table" } else { "settings.txt" };
     let mut race = Race::quick_race(stage_data.number, car, tyre, weather, archive);
     // A touchscreen has no gear lever yet: the game shifts for the player, as the menu's automatic gears do.
     race.options.aids.auto_gears = true;
     say(&format!(
-        "physics: booting {stage} (map {}, car {car}, {surface} on tyre {tyre}, automatic gears); the car is drawn \
-         where the physics puts it from the first pose",
+        "physics: booting {stage} (map {}, car {car}, {surface} on tyre {tyre} from {chosen}, automatic gears); the \
+         car is drawn where the physics puts it from the first pose",
         stage_data.number
     ));
 
@@ -248,10 +251,14 @@ fn drive(install: &PathBuf, stage: &str, car: u32, handles: &Handles) -> Result<
         if reported.elapsed() >= REPORT_EVERY {
             let seconds = reported.elapsed().as_secs_f64().max(1.0e-6);
             let per_frame = spent * 1000.0 / frames.max(1) as f64;
-            let real_time = spent / seconds;
+            // What the car lived through, over what the player lived through: below 1 the game is in slow motion. The
+            // share of the clock spent inside the physics is a different number and can only ever reach 1, so it is
+            // said as "busy" and never as real time.
+            let game = f64::from(substeps) * f64::from(live.step_clock().step) / seconds;
+            let busy = spent / seconds;
             let line = format!(
-                "physics: {} frames in {:.1} s, {substeps} substeps, {per_frame:.2} ms a frame of {:.1} ms ({real_time:.2} \
-                 of real time), {behind} behind, car {:.0} km/h at ({:.0}, {:.0})",
+                "physics: {} frames in {:.1} s, {substeps} substeps ({game:.2} of real time), {per_frame:.2} ms a frame \
+                 of {:.1} ms (the thread {busy:.2} busy), {behind} behind, car {:.0} km/h at ({:.0}, {:.0})",
                 frames,
                 seconds,
                 PERIOD * 1000.0,
