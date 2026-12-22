@@ -116,18 +116,15 @@ use rbr_gameplay::weather::{self, Season};
 use rbr_recording::replay::Replay;
 
 use rbr_standalone::args::{Args, USAGE};
-use rbr_standalone::{
-    args as args_module, autopilot, boot, car_tests, events_out, headless, live, race, rally, replay_trace,
-    tyre_probe,
-};
 use rbr_standalone::physics::{payload, physical, run_guarded};
 use rbr_standalone::stage::{stage_data, StageData};
+use rbr_standalone::{
+    args as args_module, autopilot, boot, car_tests, events_out, headless, live, race, rally, replay_trace, tyre_probe,
+};
 
 /// Counts the allocations for `--boot`'s timing line.
 #[global_allocator]
 static ALLOCATOR: rbr_counters::Counting = rbr_counters::Counting;
-
-
 
 fn main() -> ExitCode {
     let code = run();
