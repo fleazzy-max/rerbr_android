@@ -106,7 +106,9 @@ jobs:
       - name: Build the libraries
         run: |
           set -euo pipefail
-          cargo ndk -t arm64-v8a -t x86_64 -P "$API_LEVEL" -o android/app/src/main/jniLibs build -p rbr-android
+          # `--profile android` is `release`: the debug library stepped NGP physics in 29.80 ms a step on the A04e
+          # (PORTING.md, 2026-12-22), which no frame can afford.
+          cargo ndk -t arm64-v8a -t x86_64 -P "$API_LEVEL" -o android/app/src/main/jniLibs build --profile android -p rbr-android
           ls -lh android/app/src/main/jniLibs/*/librbr_android.so
 
       # The APK carries the stripped library (118 MB becomes 14 MB); the symbols stay beside it, for reading a
