@@ -925,7 +925,9 @@ mod tests {
         std::fs::create_dir_all(install.join("maps")).expect("a lower-case maps folder");
         let found = maps_dir(&install).expect("maps");
         assert!(found.is_dir());
-        assert_eq!(found.file_name().and_then(|name| name.to_str()), Some("maps"));
+        // Windows resolves `Maps` to a folder created as `maps`, so the name is compared without case.
+        let name = found.file_name().and_then(|name| name.to_str()).map(str::to_ascii_lowercase);
+        assert_eq!(name.as_deref(), Some("maps"));
         std::fs::remove_dir_all(&install).ok();
         assert!(maps_dir(&install).is_none(), "no folder, nothing found");
     }
