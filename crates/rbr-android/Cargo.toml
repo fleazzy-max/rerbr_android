@@ -29,6 +29,8 @@ rbr-gameplay = { path = "../rbr-gameplay" }
 rbr-standalone = { path = "../rbr-standalone", default-features = false }
 
 [dev-dependencies]
+# The tests build a `physics.rbz` of their own to tell NGP's from the retail one.
+zip = { version = "9.0.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 rbr-gameplay = { path = "../rbr-gameplay" }
 rbr-standalone = { path = "../rbr-standalone", default-features = false }
 

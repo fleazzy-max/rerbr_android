@@ -2441,6 +2441,7 @@ dependencies = [
  "rbr-standalone",
  "wgpu",
  "winit",
+ "zip",
 ]
 
 [[package]]

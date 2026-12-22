@@ -7,6 +7,7 @@
 //! The check is deliberately shallow: it answers "is this the game, and can one stage and one car be found here",
 //! not "is every file of the retail install present". A deeper check would refuse folders that play.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// The files a stage and a car cannot do without, relative to the game folder.
@@ -23,8 +24,11 @@ pub const DIRS: [&str; 2] = ["Cars", "Maps"];
 pub struct Report {
     /// The parts that are not there, by their path inside the folder (`Cars/Cars.ini`, `Maps/`).
     pub missing: Vec<String>,
-    /// Whether NGP's `physics.rbz` is there: without it the game still opens, with the retail physics.
+    /// Whether the NGP plugin the port's physics reads is there: its DLL at the version the port is verified for, and
+    /// its `physics.rbz`. Without them the game still opens and drives, with the app's own model.
     pub ngp: bool,
+    /// What [`ngp`](Self::ngp) found or missed, for the line: `7.4.778's DLL and physics.rbz`, `no Plugins/NGP.dll`.
+    pub ngp_why: String,
 }
 
 impl Report {
@@ -35,7 +39,11 @@ impl Report {
 
     /// One line for the log and the dialog: what is missing, and whether NGP's physics is there.
     pub fn line(&self) -> String {
-        let physics = if self.ngp { "NGP physics: there" } else { "NGP physics: not there (retail physics)" };
+        let physics = if self.ngp {
+            format!("NGP physics: there ({})", self.ngp_why)
+        } else {
+            format!("NGP physics: not there (retail physics: {})", self.ngp_why)
+        };
         if self.ready() {
             format!("all there, {physics}")
         } else {
@@ -46,7 +54,7 @@ impl Report {
 
 /// Checks `folder` for the game files, ignoring case: a copy made on Windows keeps that case.
 pub fn check(folder: &Path) -> Report {
-    let mut report = Report { missing: Vec::new(), ngp: false };
+    let mut report = Report { missing: Vec::new(), ngp: false, ngp_why: String::new() };
     for file in FILES {
         if !resolve(folder, file).is_some_and(|path| path.is_file()) {
             report.missing.push(file.to_owned());
@@ -57,8 +65,37 @@ pub fn check(folder: &Path) -> Report {
             report.missing.push(format!("{dir}/"));
         }
     }
-    report.ngp = resolve(folder, "physics.rbz").is_some_and(|path| path.is_file());
+    (report.ngp, report.ngp_why) = ngp(folder);
     report
+}
+
+/// Whether `folder` has the NGP the port reads: `Plugins/NGP.dll` at the one version its tables are verified for, and
+/// a `physics.rbz` that is NGP's. Any `physics.rbz` is not NGP's — the retail one is the same name.
+fn ngp(folder: &Path) -> (bool, String) {
+    let Some(dll) = resolve(folder, "Plugins/NGP.dll") else {
+        return (false, "no Plugins/NGP.dll".to_owned());
+    };
+    let Ok(bytes) = std::fs::read(&dll) else {
+        return (false, format!("{}: unreadable", dll.display()));
+    };
+    let Some(version) = rbr_formats::ngp::version(&bytes) else {
+        let found = rbr_formats::ngp::compat::version_string(&bytes, "FileVersion").unwrap_or_default();
+        return (false, format!("NGP.dll is {found}, not the 7.4.778 the port reads"));
+    };
+    match resolve(folder, "physics.rbz") {
+        None => (false, format!("NGP.dll {version}, but no physics.rbz")),
+        Some(archive) if !is_ngp_archive(&archive) => (false, format!("NGP.dll {version}, but physics.rbz is retail")),
+        Some(_) => (true, format!("{version}'s DLL and its physics.rbz")),
+    }
+}
+
+/// Whether the `physics.rbz` at `path` is NGP's: its `Physics/physics.lsp` sets `PhysicsRevision_NGP`.
+fn is_ngp_archive(path: &Path) -> bool {
+    let marker = b"PhysicsRevision_NGP";
+    let Ok(mut zip) = rbr_formats::rbz::open(path) else { return false };
+    let Ok(mut file) = rbr_formats::rbz::by_name(&mut zip, "Physics/physics.lsp") else { return false };
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).is_ok() && bytes.windows(marker.len()).any(|window| window == marker)
 }
 
 /// `folder`'s path for `relative`, matching each part's case: `Cars/cars.ini` is `Cars/Cars.ini` on a phone.
@@ -274,14 +311,44 @@ mod tests {
         assert!(check(&folder).ready(), "{:?}", check(&folder).missing);
     }
 
+    /// A `physics.rbz` holding `Physics/physics.lsp` with `lsp`, at `folder/name`.
+    fn physics_archive(folder: &Path, name: &str, lsp: &str) -> PathBuf {
+        use std::io::Write;
+        let path = folder.join(name);
+        let mut writer = zip::ZipWriter::new(std::fs::File::create(&path).expect("a file"));
+        writer.start_file("Physics/physics.lsp", zip::write::SimpleFileOptions::default()).expect("an entry");
+        writer.write_all(lsp.as_bytes()).expect("the lsp");
+        writer.finish().expect("finished");
+        path
+    }
+
     #[test]
-    fn ngp_physics_is_reported_but_not_required() {
-        let folder = full("ngp");
+    fn an_ngp_archive_is_recognised_by_its_revision() {
+        let folder = folder("ngp-archive");
+        let ngp = physics_archive(&folder, "ngp.rbz", "PhysicsRevision_NGP 778\n");
+        assert!(is_ngp_archive(&ngp), "{}", ngp.display());
+        let retail = physics_archive(&folder, "retail.rbz", "PhysicsRevision 1\n");
+        assert!(!is_ngp_archive(&retail), "{}", retail.display());
+    }
+
+    #[test]
+    fn a_retail_folder_has_no_ngp_whatever_its_physics_archive() {
+        let folder = full("ngp-retail");
         write(&folder, "physics.rbz");
         let report = check(&folder);
         assert!(report.ready());
-        assert!(report.ngp);
-        assert!(report.line().contains("NGP physics: there"), "{}", report.line());
+        assert!(!report.ngp, "{}", report.ngp_why);
+        assert!(report.ngp_why.contains("no Plugins/NGP.dll"), "{}", report.ngp_why);
+        assert!(report.line().contains("not there (retail physics:"), "{}", report.line());
+    }
+
+    #[test]
+    fn a_dll_of_another_version_is_named_as_such() {
+        let folder = full("ngp-version");
+        write(&folder, "Plugins/NGP.dll");
+        let (ngp, why) = ngp(&folder);
+        assert!(!ngp);
+        assert!(why.contains("not the 7.4.778"), "{why}");
     }
 
     #[test]
@@ -361,7 +428,7 @@ mod tests {
 
     #[test]
     fn the_start_screens_answer_says_ok_or_missing() {
-        let ready = Report { missing: Vec::new(), ngp: true };
+        let ready = Report { missing: Vec::new(), ngp: true, ngp_why: "7.4.778's DLL and its physics.rbz".to_owned() };
         let lists = Lists {
             cars: 118,
             stages: 42,
@@ -371,9 +438,12 @@ mod tests {
             stage_ids: Vec::new(),
             stage_names: Vec::new(),
         };
-        assert_eq!(summary(&ready, Some(&lists)), "ok\nall there, NGP physics: there; 118 cars, 42 stages\n");
+        assert_eq!(
+            summary(&ready, Some(&lists)),
+            "ok\nall there, NGP physics: there (7.4.778's DLL and its physics.rbz); 118 cars, 42 stages\n"
+        );
 
-        let empty = Report { missing: vec!["misc.rbz".to_owned()], ngp: false };
+        let empty = Report { missing: vec!["misc.rbz".to_owned()], ngp: false, ngp_why: String::new() };
         let answer = summary(&empty, None);
         assert!(answer.starts_with("missing\n"), "{answer}");
         assert!(answer.contains("misc.rbz"), "{answer}");

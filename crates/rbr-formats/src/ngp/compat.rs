@@ -66,7 +66,7 @@ pub struct Report {
 }
 
 /// The UTF-16 string value after the key `key` in a version resource: the first text after the key's end.
-pub(super) fn version_string(bytes: &[u8], key: &str) -> Option<String> {
+pub fn version_string(bytes: &[u8], key: &str) -> Option<String> {
     let key: Vec<u8> = key.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let at = bytes.windows(key.len()).position(|w| w == key)? + key.len();
     let words: Vec<u16> = bytes[at..].chunks_exact(2).take(80).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
