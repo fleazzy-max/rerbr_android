@@ -163,6 +163,12 @@ pub struct Launch {
     pub top: f32,
 }
 
+impl Default for Launch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Launch {
     pub fn new() -> Self {
         Self { clutch: 1.0, locked: false, top: 0.0 }

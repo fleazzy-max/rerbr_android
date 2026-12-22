@@ -41,6 +41,7 @@ mod stage;
 mod terrain;
 #[cfg(any(target_os = "android", test))]
 mod text;
+#[cfg(any(target_os = "android", test))]
 mod textures;
 #[cfg(any(target_os = "android", test))]
 mod touch;
