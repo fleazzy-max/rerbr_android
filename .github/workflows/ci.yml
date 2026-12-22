@@ -38,5 +38,8 @@ jobs:
         shell: bash
         run: scripts/fetch-test-data.sh "$RUNNER_TEMP/test-data" | sed 's/^export //' >> "$GITHUB_ENV"
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets ${{ matrix.features }} -- -D warnings
+      # `rbr-android` is the phone's crate: its host build is a test harness (its modules are gated on `test` or
+      # `android`), so `--all-targets` sees most of it as dead code. It is linted where it is built — the Android
+      # workflow's `cargo check --target aarch64-linux-android` — and it still runs here through `cargo test --workspace`.
+      - run: cargo clippy --workspace --all-targets --exclude rbr-android ${{ matrix.features }} -- -D warnings
       - run: cargo test --workspace ${{ matrix.features }}
