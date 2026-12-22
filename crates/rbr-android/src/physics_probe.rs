@@ -14,25 +14,37 @@ use rbr_gameplay::weather::{self, Draws, Preset, Season};
 use rbr_standalone::boot::Race;
 use rbr_standalone::physics;
 
+/// A line of the walk's report: logged where the app runs, nothing in the host's tests, which have no log.
+fn say(text: &str) {
+    #[cfg(target_os = "android")]
+    crate::logging::info(text);
+    #[cfg(not(target_os = "android"))]
+    let _ = text;
+}
+
 /// The steps the probe runs: ten seconds of the game's own step.
 const STEPS: u32 = 600;
-
-/// The exe the boot reads its immutable tables from, in the install's root.
-const EXE: &str = "RichardBurnsRally_1.02.exe";
 
 /// Boots the game's physics for `stage` and `car`, steps it [`STEPS`] times, and says what it cost and where the car
 /// ended up. `tyre` is the race's tyre: `0`-`2` tarmac, `3`-`5` gravel, `6` snow.
 pub fn probe(install: &Path, stage: &str, car: u32, tyre: u32) -> Result<Vec<String>, String> {
-    let exe = install.join(EXE);
-    let data = Data::new(install, exe.exists().then_some(exe));
-    let mut lines = stage_world(&data, stage);
+    let data = Data::new(install, None);
+    // Logged here rather than returned: a boot that fails must not take the stage's report with it.
+    for line in stage_world(&data, stage) {
+        say(&format!("physics: {line}"));
+    }
+    let mut lines = Vec::new();
     let started = Instant::now();
     let stage_data = rbr_standalone::stage::stage_data(&data, stage, car)?;
     let read_ms = started.elapsed().as_millis();
 
     let season = Season::load();
     let weather = weather::quick_race(&season, stage_data.number, Preset::Good, Draws { row: None, wear: 0 })?;
-    let race = Race::quick_race(stage_data.number, car, tyre, weather, install.join("Physics").join("physics.rbz"));
+    let physics = data
+        .resolve("Root/physics.rbz")
+        .ok_or("physics.rbz: not found in the game folder; the boot reads NGP 7.4.778's")?;
+    say(&format!("physics: NGP's archive is {}", physics.display()));
+    let race = Race::quick_race(stage_data.number, car, tyre, weather, physics);
 
     let started = Instant::now();
     let (playback, _image) = physics::boot_playback(&data, &stage_data, stage, &race, false)?;
