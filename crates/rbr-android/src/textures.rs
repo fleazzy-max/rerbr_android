@@ -67,11 +67,12 @@ impl Loaded {
     /// A log line: what loaded, what did not and why, and the memory the textures take.
     pub fn report(&self) -> String {
         format!(
-            "textures: {} loaded, {} skipped, {} MiB (budget {} MiB){}",
+            "textures: {} loaded, {} skipped, {} MiB (budget {} MiB), {} pictures in the stage's folder{}",
             self.loaded,
             self.skipped.len(),
             self.bytes / (1024 * 1024),
             BUDGET / (1024 * 1024),
+            self.folder,
             if self.skipped.is_empty() { String::new() } else { format!(": {}", self.skipped.join("; ")) }
         )
     }
