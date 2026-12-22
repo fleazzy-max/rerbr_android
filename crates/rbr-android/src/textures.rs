@@ -576,25 +576,31 @@ pub fn archive_for(maps: &Path, stage: &str) -> Option<PathBuf> {
 pub fn load(maps: &Path, stage: &str, sections: &[rbr_formats::ini::Section], ids: &[u32]) -> Loaded {
     let mut loaded = Loaded::default();
     let names = texture_names(sections);
-    let Some(archive) = archive_for(maps, stage) else {
-        loaded.skipped.push(format!("{stage}_textures.rbz: not in {}", maps.display()));
-        return loaded;
-    };
-    let mut zip = match rbr_formats::rbz::open(&archive) {
-        Ok(zip) => zip,
-        Err(e) => {
-            loaded.skipped.push(format!("{}: {e}", archive.display()));
-            return loaded;
-        }
+    // The archive is optional: an install that was extracted from the game's cabinets (RallySimFans and the packs built
+    // from it) keeps every picture as a loose file in `<stage>_textures/`, with no `.rbz` beside it. Giving up here was
+    // the reason a stage's four materials all reported "0 of 4 textures" on a phone whose Maps folder is folders.
+    let archive = archive_for(maps, stage);
+    let mut zip = match &archive {
+        Some(path) => match rbr_formats::rbz::open(path) {
+            Ok(zip) => Some(zip),
+            Err(e) => {
+                loaded.skipped.push(format!("{}: {e}", path.display()));
+                None
+            }
+        },
+        None => None,
     };
     // The archive's names as stored, and the same names reduced for comparison: an entry is found by its normalised name,
     // so a case or a separator that differs from what the desktop writes cannot hide a texture.
-    let stored: Vec<String> = zip.file_names().filter_map(|name| name.ok()).map(|name| name.into_owned()).collect();
     let mut index: HashMap<String, String> = HashMap::new();
-    for entry in &stored {
-        index.entry(normal(entry)).or_insert_with(|| entry.clone());
+    if let Some(zip) = &mut zip {
+        let stored: Vec<String> =
+            zip.file_names().filter_map(|name| name.ok()).map(|name| name.into_owned()).collect();
+        for entry in &stored {
+            index.entry(normal(entry)).or_insert_with(|| entry.clone());
+        }
+        loaded.entries = stored.iter().take(40).cloned().collect();
     }
-    loaded.entries = stored.iter().take(40).cloned().collect();
     let mut textures = HashMap::new();
     for &id in ids {
         if textures.contains_key(&id) {
@@ -608,11 +614,11 @@ pub fn load(maps: &Path, stage: &str, sections: &[rbr_formats::ini::Section], id
         if loaded.asked.is_empty() {
             loaded.asked = wanted.iter().take(6).cloned().collect();
         }
-        // The archive first, then the loose folder the retail stages use.
+        // The archive first, then the loose folder the retail stages and every extracted install use.
         let found = wanted.iter().find_map(|candidate| index.get(&normal(candidate)).cloned());
         let (bytes, where_from) = match found {
-            Some(entry) => {
-                let Ok(mut file) = rbr_formats::rbz::by_name(&mut zip, &entry) else {
+            Some(entry) if zip.is_some() => {
+                let Ok(mut file) = rbr_formats::rbz::by_name(zip.as_mut().expect("checked above"), &entry) else {
                     loaded.skipped.push(format!("texture {id} ({name}): {entry} could not be read"));
                     continue;
                 };
@@ -623,10 +629,14 @@ pub fn load(maps: &Path, stage: &str, sections: &[rbr_formats::ini::Section], id
                 }
                 (bytes, entry)
             }
-            None => {
+            _ => {
                 let Some(path) = wanted.iter().find_map(|candidate| loose(maps, candidate)) else {
                     loaded.skipped.push(format!(
-                        "texture {id} ({name}): no archive entry and no file among {} tried, e.g. {}",
+                        "texture {id} ({name}): {} and no file among {} tried, e.g. {}",
+                        match &archive {
+                            Some(path) => format!("no entry in {}", path.display()),
+                            None => format!("no {stage}_textures.rbz in {}", maps.display()),
+                        },
                         wanted.len(),
                         wanted[0]
                     ));
@@ -690,6 +700,25 @@ mod tests {
         file.extend_from_slice(&header);
         file.extend_from_slice(texels);
         file
+    }
+
+    /// An install extracted from the cabinets: the stage's pictures are loose files in `<stage>_textures/dry/`, and
+    /// there is no `.rbz` beside them. Before this was fixed, `load` returned at the missing archive with "0 of 4".
+    #[test]
+    fn a_stage_without_an_archive_reads_its_loose_folder() {
+        let root = std::env::temp_dir().join(format!("rbr-android-loose-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let maps = root.join("Maps");
+        let folder = maps.join("track-9_O_textures").join("dry");
+        std::fs::create_dir_all(&folder).expect("the Maps folder");
+        std::fs::write(folder.join("ROAD01.dds"), dds_dxt1(4, 4, &dxt1_grey(128))).expect("the picture");
+
+        let sections = rbr_formats::ini::parse("[TextureInfo]\nTexture0 = ROAD01\n").expect("the ini");
+        let loaded = load(&maps, "track-9_O", &sections, &[0]);
+        assert_eq!(loaded.loaded, 1, "{}", loaded.report());
+        assert!(loaded.textures.contains_key(&0), "{}", loaded.report());
+        assert!(loaded.matched[0].ends_with("ROAD01.dds"), "{:?}", loaded.matched);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -882,14 +911,18 @@ mod tests {
         std::fs::remove_dir_all(&maps).ok();
     }
 
+    /// No archive and no folder: nothing loads, and the report says both, because "not in Maps" alone sent the reader
+    /// looking for a missing archive that an extracted install never has.
     #[test]
     fn a_missing_archive_is_reported_and_loads_nothing() {
         let install = std::env::temp_dir().join(format!("rbr-textures-{}", std::process::id()));
         std::fs::create_dir_all(&install).expect("a folder");
-        let loaded = load(&install, "track-4_E", &[], &[1, 2]);
+        let sections = rbr_formats::ini::parse("[TextureInfo]\nTexture1 = ROAD01\nTexture2 = GRASS\n").expect("the ini");
+        let loaded = load(&install, "track-4_E", &sections, &[1, 2]);
         assert_eq!(loaded.loaded, 0);
         assert!(loaded.textures.is_empty());
-        assert!(loaded.report().contains("not in"), "{}", loaded.report());
+        assert!(loaded.report().contains("no track-4_E_textures.rbz in"), "{}", loaded.report());
+        assert!(loaded.report().contains("no file among"), "{}", loaded.report());
         std::fs::remove_dir_all(&install).ok();
     }
 }

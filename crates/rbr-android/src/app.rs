@@ -702,10 +702,16 @@ impl Shell {
             geometry.triangles()
         );
         self.car_lift = car.loaded.lift;
+        for line in car.loaded.materials.iter().take(40) {
+            logging::info(&format!("car material: {line}"));
+        }
         self.car_loaded = Some(car.loaded);
         if self.gpu.is_some() {
             self.show_car();
         }
+        // The car is here and so is the stage: this is where both are known at once, so this is where the game's own
+        // physics can be booted. Called from the stage's arrival it never ran, because the car was still loading.
+        self.start_probe();
     }
 
     /// The pictures have been read: say how long, and redraw the stage with them.

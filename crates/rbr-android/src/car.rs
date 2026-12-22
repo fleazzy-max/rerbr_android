@@ -38,6 +38,9 @@ pub struct Loaded {
     pub pictures: HashMap<u32, crate::textures::Texture>,
     /// What the picture reading left out, one line each, for the log.
     pub picture_notes: Vec<String>,
+    /// Every material the model's triangles carry, one line each: its face name, its triangles, and the picture it got
+    /// or why it has none. The car's panels that came out untextured on the phone are named here.
+    pub materials: Vec<String>,
     /// How far the model's origin stands above the ground it rests on: the depth of its lowest point below its origin,
     /// which is the bottom of the tyres. The model's origin is not at ground level.
     pub lift: f32,
@@ -55,9 +58,18 @@ pub fn probe(install: &std::path::Path, name: &str) -> Result<Loaded, String> {
     let elements = sgc::parse(&bytes).map_err(|e| format!("sgc::parse on {}: {e}", path.display()))?;
     let geometry = drawable(&elements);
     let meshes = elements.iter().filter(|element| matches!(element, sgc::Element::Mesh(_))).count();
-    let (pictures, picture_notes) = pictures(install, &entry, &elements);
+    let (pictures, picture_notes, materials) = pictures(install, &entry, &elements);
     let lift = lift(&geometry);
-    Ok(Loaded { name: name.to_owned(), index: entry.index, geometry, meshes, pictures, picture_notes, lift })
+    Ok(Loaded {
+        name: name.to_owned(),
+        index: entry.index,
+        geometry,
+        meshes,
+        pictures,
+        picture_notes,
+        materials,
+        lift,
+    })
 }
 
 /// The `Cars.ini` entry of car `name`, matched on its file name ignoring case.
@@ -81,47 +93,83 @@ fn pictures(
     install: &Path,
     entry: &CarEntry,
     elements: &[sgc::Element],
-) -> (HashMap<u32, crate::textures::Texture>, Vec<String>) {
+) -> (HashMap<u32, crate::textures::Texture>, Vec<String>, Vec<String>) {
     let parts = read_ini(install, &entry.ini_file);
     let shaders = read_ini(install, &entry.shader_file);
     let mut pictures = HashMap::new();
     let mut notes = Vec::new();
-    for (material, dos_path) in picture_paths(elements, &parts, &shaders) {
-        if pictures.contains_key(&material) {
-            continue;
-        }
-        match picture(install, &dos_path) {
-            Some(texture) => {
-                pictures.insert(material, texture);
+    let mut materials = Vec::new();
+    for material in picture_paths(elements, &parts, &shaders) {
+        let line = match &material.picture {
+            Ok(dos_path) => match picture(install, dos_path) {
+                Some(texture) => {
+                    pictures.insert(material.key, texture);
+                    format!("{} ({} triangles) <- {dos_path}", material.face, material.triangles)
+                }
+                None => {
+                    let line = format!("{} ({} triangles): {dos_path} not read", material.face, material.triangles);
+                    notes.push(line.clone());
+                    line
+                }
+            },
+            Err(reason) => {
+                let line = format!("{} ({} triangles): no picture, {reason}", material.face, material.triangles);
+                notes.push(line.clone());
+                line
             }
-            None => notes.push(format!("{dos_path}: not read")),
-        }
+        };
+        materials.push(line);
     }
-    (pictures, notes)
+    (pictures, notes, materials)
 }
 
-/// The picture each face's material names, as (the material number its triangles carry, its DOS path).
+/// A material the model's triangles carry: its number, the face name the model stores, its triangles, and the picture
+/// its `.ini` and shader files name, or why they name none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Material {
+    key: u32,
+    face: String,
+    triangles: u64,
+    picture: Result<String, String>,
+}
+
+/// Every material the model's faces carry, once each, with the picture its `.ini` and shader files name.
 ///
 /// A mesh's part is the `<car>.ini` section named after its node, and its faces' materials are that part's face blocks
-/// in face order. Faces past the part's blocks, and meshes with no part, name nothing: they keep their tint.
+/// in face order. A mesh with no part, or a material with no diffuse bitmap, is reported with the reason: those are the
+/// panels that keep their tint on the screen, and the log has to name them.
 fn picture_paths(
     elements: &[sgc::Element],
     parts: &[ini::Section],
     shaders: &[ini::Section],
-) -> Vec<(u32, String)> {
-    let mut paths = Vec::new();
+) -> Vec<Material> {
+    let mut materials: Vec<Material> = Vec::new();
+    let mut seen: HashMap<u32, usize> = HashMap::new();
     for element in elements {
         let sgc::Element::Mesh(mesh) = element else { continue };
-        let Some(part) = car_parts::section(parts, &mesh.node.name) else { continue };
-        let blocks = car_parts::face_blocks(part);
+        let part = car_parts::section(parts, &mesh.node.name);
+        let blocks = part.map(car_parts::face_blocks).unwrap_or_default();
         for (index, face) in mesh.faces.iter().enumerate() {
-            let material = blocks.get(index).map_or(face.name.as_str(), |block| block.material.as_str());
-            if let Some(path) = car_parts::diffuse_path(shaders, material) {
-                paths.push((hash(&face.name), path.to_owned()));
+            let key = hash(&face.name);
+            let triangles = u64::from(face.prim_count);
+            if let Some(&at) = seen.get(&key) {
+                materials[at].triangles += triangles;
+                continue;
             }
+            let picture = match part {
+                None => Err(format!("no car .ini section for the mesh {}", mesh.node.name)),
+                Some(_) => {
+                    let material = blocks.get(index).map_or(face.name.as_str(), |block| block.material.as_str());
+                    car_parts::diffuse_path(shaders, material)
+                        .map(str::to_owned)
+                        .ok_or_else(|| format!("no diffuse bitmap for the material {material}"))
+                }
+            };
+            seen.insert(key, materials.len());
+            materials.push(Material { key, face: face.name.clone(), triangles, picture });
         }
     }
-    paths
+    materials
 }
 
 /// How far the model's origin stands above the ground: the lowest vertex is the bottom of a tyre, and the origin is
@@ -494,14 +542,22 @@ mod tests {
              [external::carpaint_diffuse_bitmap]\nFilename = body.dds\n",
         )
         .expect("a shaders file");
-        let paths = picture_paths(&elements, &parts, &shaders);
+        let materials = picture_paths(&elements, &parts, &shaders);
+        assert_eq!(materials.len(), 1, "one material, reported once");
+        assert_eq!(materials[0].key, hash("external::carpaint"));
+        assert_eq!(materials[0].face, "external::carpaint");
+        assert_eq!(materials[0].triangles, 1);
         assert_eq!(
-            paths,
-            vec![(hash("external::carpaint"), "cars\\xsara\\textures\\body.dds".to_owned())],
+            materials[0].picture.as_deref(),
+            Ok("cars\\xsara\\textures\\body.dds"),
             "the face's material names its diffuse bitmap"
         );
-        // A model whose mesh has no part section names nothing, so it keeps its tint rather than a wrong picture.
-        assert!(picture_paths(&elements, &[], &shaders).is_empty(), "no part, no picture");
+        // A model whose mesh has no part section keeps its tint rather than a wrong picture, and the report says why:
+        // these are the panels that came out untextured on the phone, and a silent skip names none of them.
+        let unparted = picture_paths(&elements, &[], &shaders);
+        assert_eq!(unparted.len(), 1, "reported, not dropped");
+        let reason = unparted[0].picture.as_deref().expect_err("no part section, so no picture");
+        assert!(reason.contains("no car .ini section for the mesh"), "{reason}");
     }
 
     #[test]
