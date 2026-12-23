@@ -106,6 +106,22 @@ pub fn max_time_step(mem: &Mem) -> f32 {
     mem.f32(mem.u32(mem.u32(APP) + 0x24) + 0x1608c)
 }
 
+/// Sets `MaxTimeStep` where [`max_time_step`] reads it, and answers the value it replaced. `None` when the root holds no
+/// physics definition, which is how a boot that has not loaded one says so instead of writing over whatever is there.
+///
+/// The step the engine takes is this number, read afresh by the contact input and the frame clock, so writing it is how
+/// a run asks for a step NGP did not choose: 1/720 s is 5× the work of the retail 7 ms for the same game second.
+pub fn set_max_time_step(mem: &mut Mem, seconds: f32) -> Option<f32> {
+    let definition = mem.u32(mem.u32(APP) + 0x24);
+    if definition == 0 || !seconds.is_finite() || seconds <= 0.0 {
+        return None;
+    }
+    let at = definition + 0x1608c;
+    let was = mem.f32(at);
+    mem.set_f32(at, seconds);
+    Some(was)
+}
+
 /// The state (`CState`), the application root's +0x20: its step counter (+0x18, the physics core's
 /// `slot::step_counter`) is the value `Update` takes mod 100.
 pub fn state(mem: &Mem) -> u32 {
@@ -465,5 +481,30 @@ mod tests {
         assert_eq!(payload(&cp), [0, 2, 3.5f32.to_bits(), 1, 0]);
         let start = Checkpoint { kind: CheckpointKind::Start, time: -1.0, fired: true };
         assert_eq!(payload(&start), [0, 1, (-1.0f32).to_bits(), 0, 1]);
+    }
+
+    #[test]
+    fn the_max_time_step_is_written_where_the_step_reads_it() {
+        let mut mem = Mem::new();
+        let definition = 0x4000;
+        mem.map(definition, &[0; 0x16100 / 4]);
+        mem.set_u32(APP, 0x3000);
+        mem.set_u32(0x3000 + 0x24, definition);
+        mem.set_f32(definition + 0x1608c, 0.007);
+        assert_eq!(max_time_step(&mem), 0.007);
+        assert_eq!(set_max_time_step(&mut mem, 1.0 / 720.0), Some(0.007));
+        assert_eq!(max_time_step(&mem), 1.0 / 720.0, "the clock reads what was written");
+        assert_eq!(set_max_time_step(&mut mem, 0.010), Some(1.0 / 720.0));
+        assert_eq!(max_time_step(&mem), 0.010);
+    }
+
+    #[test]
+    fn no_physics_definition_is_no_write() {
+        let mut mem = Mem::new();
+        mem.set_u32(APP, 0x3000);
+        mem.set_u32(0x3000 + 0x24, 0);
+        assert_eq!(set_max_time_step(&mut mem, 0.007), None, "nothing to write to");
+        assert_eq!(set_max_time_step(&mut mem, f32::NAN), None, "a step is a positive time");
+        assert_eq!(set_max_time_step(&mut mem, 0.0), None);
     }
 }

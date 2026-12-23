@@ -368,6 +368,23 @@ impl<'a> Live<'a> {
         self.clock
     }
 
+    /// Sets the physics step (`MaxTimeStep`, seconds per `StepForward(1)`) and this run's clock to match, answering the
+    /// step it replaced. Refused outside 1 ms to 20 ms: below that the engine's own substepping is meaningless and above
+    /// it a rally car's own wheel would turn further than the solver can follow in one step.
+    ///
+    /// NGP sets 1/720 s, 5× the number of steps retail 1.02 takes for the same game second (its 7 ms). A phone that
+    /// cannot afford 720 steps a second can ask for a longer one here: the engine reads this number afresh for every
+    /// contact input, so the next step is the new length, and [`Live::pace`] decides how many steps a payload feeds.
+    pub fn set_step(&mut self, seconds: f32) -> Result<f32, String> {
+        if !seconds.is_finite() || !(0.001..=0.020).contains(&seconds) {
+            return Err(format!("a step of {seconds} s is not between 1 ms and 20 ms"));
+        }
+        let was = rbr_physics::step::read::set_max_time_step(&self.playback.runner, seconds)
+            .ok_or("the image holds no physics definition to set a step on")?;
+        self.clock.step = seconds;
+        Ok(was)
+    }
+
     /// The step the next payload feeds.
     pub fn next_step(&self) -> u32 {
         self.start + self.answered

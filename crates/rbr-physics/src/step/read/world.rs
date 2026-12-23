@@ -121,6 +121,14 @@ pub fn max_time_step(runner: &Runner) -> f32 {
     crate::step::timekeeper::layout::max_time_step(runner.unheld_image())
 }
 
+/// Sets the step the engine takes (`MaxTimeStep`) on the running image, and answers the one it replaced. `None` when
+/// there is no physics definition to write to. The image is written through the runner's own handle, so the typed state
+/// a later step lifts reads the new value rather than a copy of the old.
+pub fn set_max_time_step(runner: &Runner, seconds: f32) -> Option<f32> {
+    let mut image = runner.image_mut();
+    crate::step::timekeeper::layout::set_max_time_step(&mut image, seconds)
+}
+
 /// FNV-1a 64-bit hash of the held typed state's named words (`solids` and `lists` hashed directly over their word
 /// arrays, car subsystems and core hashed over their Debug representation), independent of image-memory layout.
 /// Returns `None` when no typed state is held. Used by `RBR_TYPED_HASH`.
