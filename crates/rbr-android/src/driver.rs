@@ -77,7 +77,7 @@ pub struct Driver {
 
 impl Driver {
     /// Boots the game's physics for `stage` in `car` on a thread of its own and drives it until the driver is dropped.
-    pub fn start(install: PathBuf, stage: String, car: u32, tyre: Option<u32>) -> Driver {
+    pub fn start(install: PathBuf, stage: String, car: u32, tyre: Option<u32>, step: Option<f32>) -> Driver {
         let driver = Driver {
             inputs: Arc::new(Mutex::new(Inputs::default())),
             pose: Arc::new(Mutex::new(None)),
@@ -98,7 +98,7 @@ impl Driver {
             let handles = Handles { inputs, pose, failed, line, ready, quit };
             // The boot wants more stack than a thread's default, so this goes through the standalone's own guard.
             if let Err(e) = rbr_standalone::physics::run_guarded("the game's physics", || {
-                drive(&install, &stage, car, tyre, &handles)
+                drive(&install, &stage, car, tyre, step, &handles)
             }) {
                 say(&format!("physics: {e}"));
                 *handles.failed.lock().expect("the failure slot") = Some(e);
@@ -170,7 +170,14 @@ fn say(text: &str) {
 
 /// Boots the physics, then answers a payload every [`PERIOD`] until asked to stop, publishing the car's pose after
 /// each one and a line about the cost every second.
-fn drive(install: &PathBuf, stage: &str, car: u32, tyre: Option<u32>, handles: &Handles) -> Result<(), String> {
+fn drive(
+    install: &PathBuf,
+    stage: &str,
+    car: u32,
+    tyre: Option<u32>,
+    step: Option<f32>,
+    handles: &Handles,
+) -> Result<(), String> {
     use rbr_gameplay::markers::MarkerSettings;
     use rbr_gameplay::weather::{self, Draws, Preset, Season};
     use rbr_standalone::boot::{self, Race};
@@ -206,12 +213,29 @@ fn drive(install: &PathBuf, stage: &str, car: u32, tyre: Option<u32>, handles: &
 
     let started = Instant::now();
     let mut live = Live::boot(&data, stage, &race, &stage_data, MarkerSettings::default(), false)?;
-    live.pace(PERIOD);
     let boot_ms = started.elapsed().as_millis();
+    // The step the run drives at: the image's own unless the player asked for another. The engine reads this number
+    // afresh for every contact input, so writing it re-paces the steps that follow, and the clock is told the same
+    // number so the report's "of real time" is measured against the step the run is actually taking.
+    let mut period = PERIOD;
+    let mut step_line = format!("the image's own {:.2} ms", live.step_clock().step * 1000.0);
+    if let Some(seconds) = step {
+        match live.set_step(seconds) {
+            Ok(was) => {
+                period = f64::from(seconds);
+                let now = live.step_clock().step;
+                step_line =
+                    format!("{:.2} ms from settings.txt (the image's own was {:.2} ms)", now * 1000.0, was * 1000.0);
+            }
+            Err(e) => say(&format!("physics: step {} ms was refused: {e}", seconds * 1000.0)),
+        }
+    }
+    live.pace(period);
     *handles.line.lock().expect("the line slot") = format!("physics: booted in {boot_ms} ms; driving");
     say(&format!(
-        "physics: the game's physics booted in {boot_ms} ms; a payload stands for {:.1} ms of game time",
-        PERIOD * 1000.0
+        "physics: the game's physics booted in {boot_ms} ms; the step is {step_line}, so a payload stands for {:.1} ms \
+         of game time",
+        period * 1000.0
     ));
     handles.ready.store(true, Ordering::Relaxed);
 
@@ -222,6 +246,7 @@ fn drive(install: &PathBuf, stage: &str, car: u32, tyre: Option<u32>, handles: &
     let mut behind = 0u64;
     let mut spent = 0.0f64;
     let mut reported = Instant::now();
+    let mut diverged = false;
     while !handles.quit.load(Ordering::Relaxed) {
         let inputs = *handles.inputs.lock().expect("the inputs slot");
         let payload = payload(&inputs);
@@ -230,15 +255,29 @@ fn drive(install: &PathBuf, stage: &str, car: u32, tyre: Option<u32>, handles: &
         live.advance(&payload)?;
         spent += step_started.elapsed().as_secs_f64();
 
-        let step = live.next_step();
-        substeps += step.wrapping_sub(last_step);
-        last_step = step;
+        // What the car lived through, counted on the engine's own step counter. A restart puts that counter back to the
+        // stage start's, so a step that went backwards is a restart and not a wrap: it adds nothing.
+        let counted = live.next_step();
+        if counted >= last_step {
+            substeps += counted.wrapping_sub(last_step);
+        }
+        last_step = counted;
         let pose = rbr_physics::step::read::car_pose(live.runner());
+        let speed = pose.speed();
+        if !diverged && (!speed.is_finite() || speed.abs() > 90.0) {
+            diverged = true;
+            say(&format!(
+                "physics: the car's speed is {speed} m/s at step {}, which is a physics that has lost the plot: the \
+                 step in use is {:.2} ms",
+                counted,
+                live.step_clock().step * 1000.0
+            ));
+        }
         *handles.pose.lock().expect("the pose slot") =
-            Some(placed(pose.position, pose.orientation, pose.speed(), step));
+            Some(placed(pose.position, pose.orientation, pose.speed(), counted));
 
         frames += 1;
-        due += Duration::from_secs_f64(PERIOD);
+        due += Duration::from_secs_f64(period);
         let now = Instant::now();
         if due > now {
             std::thread::sleep(due - now);
@@ -256,15 +295,30 @@ fn drive(install: &PathBuf, stage: &str, car: u32, tyre: Option<u32>, handles: &
             // said as "busy" and never as real time.
             let game = f64::from(substeps) * f64::from(live.step_clock().step) / seconds;
             let busy = spent / seconds;
+            // What the car is doing, not just where it is: a car held at 0 km/h with the throttle on is either bogged
+            // (wheels spinning), wedged (nothing turning) or not being driven at all (engine idling), and the three
+            // need different fixes. The gear is the game's own, so this also says whether the automatic box is shifting.
+            let poll = rbr_physics::step::read::poll_state(live.runner());
+            let wheels = rbr_physics::step::read::wheel_speeds(live.runner());
+            let rpm = rbr_physics::step::read::hud_engine_speed(live.runner()) * 9.549_3;
             let line = format!(
                 "physics: {} frames in {:.1} s, {substeps} substeps ({game:.2} of real time), {per_frame:.2} ms a frame \
-                 of {:.1} ms (the thread {busy:.2} busy), {behind} behind, car {:.0} km/h at ({:.0}, {:.0})",
+                 of {:.1} ms (the thread {busy:.2} busy), {behind} behind, car {:.0} km/h at ({:.0}, {:.0}), gear {} \
+                 {:.0} rpm, wheels {:.0} {:.0} {:.0} {:.0} km/h, throttle {:.2} brake {:.2}",
                 frames,
                 seconds,
-                PERIOD * 1000.0,
+                period * 1000.0,
                 pose.speed() * 3.6,
                 pose.position[0],
-                pose.position[1]
+                pose.position[1],
+                poll.gear_in_use,
+                rpm,
+                wheels[0] * 3.6,
+                wheels[1] * 3.6,
+                wheels[2] * 3.6,
+                wheels[3] * 3.6,
+                inputs.throttle,
+                inputs.brake
             );
             *handles.line.lock().expect("the line slot") = line.clone();
             say(&line);

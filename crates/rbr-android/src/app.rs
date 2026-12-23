@@ -102,6 +102,7 @@ pub extern "C" fn android_main(app: android_activity::AndroidApp) {
     shell.survey_on = settings_text.as_deref().is_some_and(settings::survey);
     shell.physics_on = settings_text.as_deref().is_none_or(|text| !settings::off(text, "physics"));
     shell.tyre = settings_text.as_deref().and_then(settings::tyre);
+    shell.step = settings_text.as_deref().and_then(settings::step);
     logging::info(&format!(
         "stage setting: {} (stage = in settings.txt)",
         shell.stage_setting.as_deref().unwrap_or("none, the first stage whose textures exist")
@@ -215,7 +216,7 @@ struct Physics {
 impl Physics {
     /// Hands the stage and the car to the game's physics, once, on its own thread.
     #[cfg(all(target_os = "android", target_arch = "aarch64"))]
-    fn start(&mut self, install: std::path::PathBuf, stage: String, car: u32, tyre: Option<u32>) {
+    fn start(&mut self, install: std::path::PathBuf, stage: String, car: u32, tyre: Option<u32>, step: Option<f32>) {
         if self.asked {
             return;
         }
@@ -225,12 +226,20 @@ impl Physics {
              settings.txt keeps the app's own model"
         ));
         self.line = "physics: booting the game's own physics".to_owned();
-        self.driver = Some(crate::driver::Driver::start(install, stage, car, tyre));
+        self.driver = Some(crate::driver::Driver::start(install, stage, car, tyre, step));
     }
 
     /// Nothing to hand over where the game's physics is not built.
     #[cfg(not(all(target_os = "android", target_arch = "aarch64")))]
-    fn start(&mut self, _install: std::path::PathBuf, _stage: String, _car: u32, _tyre: Option<u32>) {}
+    fn start(
+        &mut self,
+        _install: std::path::PathBuf,
+        _stage: String,
+        _car: u32,
+        _tyre: Option<u32>,
+        _step: Option<f32>,
+    ) {
+    }
 
     /// Gives the physics this frame's thumbs and takes the pose it has given since the last frame.
     #[cfg(all(target_os = "android", target_arch = "aarch64"))]
@@ -346,6 +355,8 @@ struct Shell {
     physics_on: bool,
     /// The tyre the player asked for (`tyre =`), else the game's own table's choice.
     tyre: Option<u32>,
+    /// The physics step the player asked for (`step =`), else the image's own.
+    step: Option<f32>,
     /// The stage camera's distance multiplier (`stage_camera` in `settings.txt`), read at every start.
     stage_camera: f32,
     /// The stage whose files read (`track-4_E`) and the install root it was read under. The texture archive and the
@@ -895,7 +906,7 @@ impl Shell {
         else {
             return;
         };
-        self.physics.start(install, stage, car.index as u32, self.tyre);
+        self.physics.start(install, stage, car.index as u32, self.tyre, self.step);
     }
 
     /// Whether the scene already holds the car: a rebuilt scene holds nothing until it is uploaded again.

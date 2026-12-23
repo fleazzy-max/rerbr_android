@@ -14,6 +14,7 @@ pub const TEMPLATE: &str = "\
 # stage_camera = 1.0  how far behind the stage start the eye sits: 0.25 close, 4 far, 1 is six metres
 # physics = off       keep the app's own bicycle model instead of the game's own physics
 # tyre = 0            the physics' tyre: 0-2 tarmac, 3-5 gravel, 6 snow (default: the game's table by map number)
+# step = 7            the physics step in ms, 1-20 (default: the physics' own, NGP's 1/720 s); 7 is retail RBR's
 # crash_test = 1      raises SIGSEGV two seconds after the first frame, to check the crash log
 # present = fifo      fifo (vsync), mailbox or immediate; the last two are for measuring, not for playing
 ";
@@ -57,6 +58,17 @@ pub fn stage_camera(text: &str) -> f32 {
 /// test another surface without a rebuild; a missing or out-of-range value keeps the table's choice.
 pub fn tyre(text: &str) -> Option<u32> {
     value(text, "tyre").and_then(|value| value.trim().parse::<u32>().ok()).filter(|tyre| *tyre <= 6)
+}
+
+/// `step = 7` in `settings.txt`: the physics step in milliseconds, over the one the image sets itself.
+///
+/// NGP's `MaxTimeStep` is 1/720 s, five times the steps retail 1.02's 7 ms takes for the same game second, and a phone
+/// that cannot afford 720 steps a second runs in slow motion. A longer step is fewer steps: the price is the physics'
+/// fidelity, which is why the line at boot says which step is in use. A missing, unreadable or out-of-range value keeps
+/// the image's own, and 1-20 ms is what [`rbr_standalone::live::Live::set_step`] accepts.
+pub fn step(text: &str) -> Option<f32> {
+    let ms = value(text, "step")?.trim().parse::<f32>().ok()?;
+    (ms.is_finite() && (1.0..=20.0).contains(&ms)).then_some(ms / 1000.0)
 }
 
 /// `stage = track-24_O` in `settings.txt`: the stage to read instead of the list's first.
@@ -113,6 +125,17 @@ pub fn set(text: &str, key: &str, value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_step_is_milliseconds_between_1_and_20() {
+        assert_eq!(super::step("step = 7"), Some(0.007));
+        assert_eq!(super::step("step = 3.5"), Some(0.0035));
+        assert_eq!(super::step("step=20"), Some(0.020));
+        assert_eq!(super::step("step = 0.5"), None, "under a millisecond is not a step");
+        assert_eq!(super::step("step = 21"), None, "over 20 ms is not a step");
+        assert_eq!(super::step("step = fast"), None);
+        assert_eq!(super::step(""), None, "nothing says the image's own step");
+    }
 
     #[test]
     fn the_tyre_is_a_number_from_0_to_6_or_the_tables_choice() {
