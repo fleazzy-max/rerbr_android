@@ -38,6 +38,9 @@ pub struct Inputs {
     pub throttle: f32,
     pub brake: f32,
     pub handbrake: f32,
+    /// The restart button: a tap that puts the car back at the stage start. The payload does not carry it — the game has
+    /// no such input — the thread acts on the press itself.
+    pub recover: bool,
 }
 
 /// The 32-byte payload a frame of thumbs makes: the viewer's input payload, with the game's own filter and gearbox
@@ -247,9 +250,19 @@ fn drive(
     let mut spent = 0.0f64;
     let mut reported = Instant::now();
     let mut diverged = false;
+    let mut recovering = false;
     while !handles.quit.load(Ordering::Relaxed) {
         let inputs = *handles.inputs.lock().expect("the inputs slot");
         let payload = payload(&inputs);
+        // The restart is a press, not a state: the car goes back to the stage start once, however long the thumb stays.
+        if inputs.recover && !recovering {
+            recovering = true;
+            live.restart();
+            last_step = live.next_step();
+            say("physics: the restart button: the car is back at the stage start");
+        } else if !inputs.recover {
+            recovering = false;
+        }
 
         let step_started = Instant::now();
         live.advance(&payload)?;
@@ -338,7 +351,7 @@ mod tests {
     use super::*;
 
     fn inputs(steering: f32, throttle: f32, brake: f32, handbrake: f32) -> Inputs {
-        Inputs { steering, throttle, brake, handbrake }
+        Inputs { steering, throttle, brake, handbrake, recover: false }
     }
 
     #[test]

@@ -14,6 +14,9 @@ pub struct Controls {
     /// 0 to 1.
     pub brake: f32,
     pub handbrake: bool,
+    /// The restart button is down: the physics puts the car back at the stage start, which is what a car on its roof or
+    /// half a stage away from the road has no other way back from.
+    pub recover: bool,
 }
 
 /// The touch layout, in fractions of the screen: the player moves and resizes these, and the game reads them.
@@ -32,6 +35,9 @@ pub struct Layout {
     pub throttle: [f32; 4],
     pub brake: [f32; 4],
     pub handbrake: [f32; 4],
+    /// The restart box, in the gap between the steering strip and the pedals, under the handbrake: free screen today,
+    /// and a deliberate tap rather than anywhere a thumb rests.
+    pub recover: [f32; 4],
 }
 
 impl Default for Layout {
@@ -43,6 +49,7 @@ impl Default for Layout {
             brake: [0.55, 0.0, 0.45, 0.5],
             throttle: [0.55, 0.5, 0.45, 0.5],
             handbrake: [0.44, 0.0, 0.12, 0.2],
+            recover: [0.45, 0.22, 0.10, 0.14],
         }
     }
 }
@@ -63,14 +70,16 @@ impl Layout {
         layout.brake = rect(text, "brake", layout.brake);
         layout.throttle = rect(text, "throttle", layout.throttle);
         layout.handbrake = rect(text, "handbrake", layout.handbrake);
+        layout.recover = rect(text, "recover", layout.recover);
         layout
     }
 
     /// What the log says about it: the numbers a report has to carry to be worth anything.
     pub fn line(&self) -> String {
         format!(
-            "steering {:.2}, deadzone {:.2}, sensitivity {:.2}, brake {:?}, throttle {:?}, handbrake {:?}",
-            self.steering, self.deadzone, self.sensitivity, self.brake, self.throttle, self.handbrake
+            "steering {:.2}, deadzone {:.2}, sensitivity {:.2}, brake {:?}, throttle {:?}, handbrake {:?}, recover \
+             {:?}",
+            self.steering, self.deadzone, self.sensitivity, self.brake, self.throttle, self.handbrake, self.recover
         )
     }
 }
@@ -102,6 +111,7 @@ enum Control {
     Throttle,
     Brake,
     Handbrake,
+    Recover,
 }
 
 /// A touch that is down.
@@ -173,6 +183,7 @@ impl TouchControls {
                 Control::Throttle => controls.throttle = 1.0,
                 Control::Brake => controls.brake = 1.0,
                 Control::Handbrake => controls.handbrake = true,
+                Control::Recover => controls.recover = true,
             }
         }
         controls
@@ -185,6 +196,10 @@ impl TouchControls {
             return None;
         }
         let point = (x / width, y / height);
+        // The restart is checked before the strip: it sits in the gap beside it, and a thumb reaching there means it.
+        if inside(self.layout.recover, point) {
+            return Some(Control::Recover);
+        }
         // The handbrake is checked first: it sits over the brake's top corner.
         if inside(self.layout.handbrake, point) {
             return Some(Control::Handbrake);
@@ -239,6 +254,22 @@ mod tests {
         touch.end(1);
         touch.start(2, 900.0, 900.0);
         assert_eq!(touch.controls().throttle, 0.0, "where the throttle used to be is nothing now");
+    }
+
+    #[test]
+    fn the_restart_is_its_own_box_and_not_steering() {
+        let mut touch = screen();
+        // The default box is 0.45..0.55 across and 0.22..0.36 down: the gap the strip and the pedals leave.
+        touch.start(1, 1000.0, 280.0);
+        let asked = touch.controls();
+        assert!(asked.recover, "the restart box is a restart");
+        assert_eq!(asked.steering, 0.0, "and not a steering thumb");
+        touch.end(1);
+        assert!(!touch.controls().recover, "released is not restarted");
+        // Just outside it, in the strip, is steering as before.
+        touch.start(2, 800.0, 280.0);
+        assert!(!touch.controls().recover);
+        assert!(touch.controls().steering > 0.0);
     }
 
     #[test]

@@ -14,6 +14,10 @@ const CLASS: &str = "dev/rerbr/android/Errors";
 const SHOW: &str = "(Landroid/app/Activity;Ljava/lang/String;)V";
 /// `Overlay.show` and `Overlay.status`: they answer whether the text got there, so a failure is not silent.
 const OVERLAY: &str = "(Landroid/app/Activity;Ljava/lang/String;)Z";
+/// The view that paints the touch controls, and its one method: the activity, the layout's fractions, and what the
+/// thumbs are asking for.
+const CONTROLS: &str = "dev/rerbr/android/Controls";
+const CONTROLS_SHOW: &str = "(Landroid/app/Activity;[F[F)Z";
 
 /// Shows `text` over the activity; its Close button finishes the activity, which ends the loop and the process.
 ///
@@ -134,6 +138,69 @@ pub fn status(app: &AndroidApp, text: &str) -> bool {
         clear_exception(&mut env, "Overlay.status");
     }
     shown
+}
+
+/// Paints the touch controls where they are touched, from the same `touch::Layout` the input reads, so the zones on the
+/// screen are the zones under the thumbs. The view takes no touch of its own: every finger still reaches the game.
+///
+/// Called while a thumb moves, so the call's local references are popped with it: a native thread that keeps its
+/// references grows the table until the process aborts, and a drive is minutes long.
+pub fn controls(app: &AndroidApp, layout: &crate::touch::Layout, controls: crate::touch::Controls) -> bool {
+    // SAFETY: the activity outlives the call, as in `call`.
+    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }) else {
+        return false;
+    };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return false;
+    };
+    let mut fractions = Vec::with_capacity(18);
+    fractions.push(layout.steering);
+    fractions.push(layout.deadzone);
+    fractions.extend_from_slice(&layout.brake);
+    fractions.extend_from_slice(&layout.throttle);
+    fractions.extend_from_slice(&layout.handbrake);
+    fractions.extend_from_slice(&layout.recover);
+    let state = [
+        controls.steering,
+        controls.throttle,
+        controls.brake,
+        if controls.handbrake { 1.0 } else { 0.0 },
+        if controls.recover { 1.0 } else { 0.0 },
+    ];
+    env.with_local_frame(8, |env| controls_in(env, app, &fractions, &state)).unwrap_or(false)
+}
+
+/// The body of [`controls`], inside its local reference frame.
+fn controls_in(
+    env: &mut jni::JNIEnv,
+    app: &AndroidApp,
+    fractions: &[f32],
+    state: &[f32; 5],
+) -> jni::errors::Result<bool> {
+    let activity = unsafe { jni::objects::JObject::from_raw(app.activity_as_ptr().cast()) };
+    let Some(class) = class(env, &activity, CONTROLS) else {
+        return Ok(false);
+    };
+    let boxes = env.new_float_array(fractions.len() as i32)?;
+    let thumbs = env.new_float_array(state.len() as i32)?;
+    env.set_float_array_region(&boxes, 0, fractions)?;
+    env.set_float_array_region(&thumbs, 0, state)?;
+    let boxes: jni::objects::JObject = boxes.into();
+    let thumbs: jni::objects::JObject = thumbs.into();
+    let args = [
+        jni::objects::JValue::Object(&activity),
+        jni::objects::JValue::Object(&boxes),
+        jni::objects::JValue::Object(&thumbs),
+    ];
+    let shown = env
+        .call_static_method(&class, "show", CONTROLS_SHOW, &args)
+        .ok()
+        .and_then(|value| value.z().ok())
+        .unwrap_or(false);
+    if !shown {
+        clear_exception(env, "Controls.show");
+    }
+    Ok(shown)
 }
 
 /// The process's proportional set size in bytes (`Overlay.memory`); 0 when the phone does not say.

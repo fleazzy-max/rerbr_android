@@ -250,6 +250,7 @@ impl Physics {
             throttle: controls.throttle,
             brake: controls.brake,
             handbrake: if controls.handbrake { 1.0 } else { 0.0 },
+            recover: controls.recover,
         });
         self.line = if driver.ready() {
             driver.line()
@@ -357,6 +358,8 @@ struct Shell {
     tyre: Option<u32>,
     /// The physics step the player asked for (`step =`), else the image's own.
     step: Option<f32>,
+    /// What the controls view was last told, so a repaint is asked for only when a thumb asks for something new.
+    controls_shown: Option<[f32; 5]>,
     /// The stage camera's distance multiplier (`stage_camera` in `settings.txt`), read at every start.
     stage_camera: f32,
     /// The stage whose files read (`track-4_E`) and the install root it was read under. The texture archive and the
@@ -1028,6 +1031,7 @@ impl Shell {
     fn draw(&mut self) {
         self.poll_loading();
         self.advance_physics(Instant::now());
+        self.paint_controls();
         let cube_height = self.body.height;
         let car_model = self.car_model();
         if let (Some(car), Some(gpu)) = (self.driving, &self.gpu) {
@@ -1266,6 +1270,36 @@ impl Shell {
         let Some(app) = self.app.clone() else { return };
         if !ui::status(&app, &line) {
             self.report_overlay(&app, "the status line");
+        }
+    }
+
+    /// Paints the touch controls where they are touched, whenever what they ask for has changed.
+    ///
+    /// The zones have always been there and were never drawn, so the player tapped four invisible regions. The view is
+    /// the same layout the input reads, so what is painted is what a thumb lands on. Not before a frame has been
+    /// presented, for the same reason the status line waits: the content view takes no child until the surface exists.
+    fn paint_controls(&mut self) {
+        let Some(presented) = self.gpu.as_ref().map(|gpu| gpu.presented) else { return };
+        if presented == 0 {
+            return;
+        }
+        let controls = self.shown;
+        let state = [
+            controls.steering,
+            controls.throttle,
+            controls.brake,
+            if controls.handbrake { 1.0 } else { 0.0 },
+            if controls.recover { 1.0 } else { 0.0 },
+        ];
+        if self
+            .controls_shown
+            .is_some_and(|shown| shown.iter().zip(state.iter()).all(|(was, now)| was.to_bits() == now.to_bits()))
+        {
+            return;
+        }
+        let Some(app) = self.app.clone() else { return };
+        if crate::ui::controls(&app, &self.layout, controls) {
+            self.controls_shown = Some(state);
         }
     }
 
