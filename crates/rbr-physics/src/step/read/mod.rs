@@ -116,9 +116,15 @@ impl State<'_> {
             .unwrap_or_else(|| StrutImage::of(&self.mem, controller).lift(&self.mem))
     }
 
-    /// The car's drive state.
+    /// The car's drive state, or the engine's zeros while nothing is held.
+    ///
+    /// Writing the image lowers the held typed state (`Runner::image_mut`), and `Live::set_step` does exactly that at
+    /// boot; the next step lifts it again. A read that lands in that gap used to panic the physics thread and hand the
+    /// drive back to the app's own model, which is how `step = 7` looked like a return to bicycle physics.
     pub fn drive(&mut self) -> DriveState {
-        let held = self.held.expect("the car's drive is read from the held state");
+        let Some(held) = self.held else {
+            return DriveState::default();
+        };
         held.car.drive.view(&mut self.mem, &held.damage_options).state()
     }
 
