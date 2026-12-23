@@ -144,14 +144,19 @@ pub fn status(app: &AndroidApp, text: &str) -> bool {
 /// screen are the zones under the thumbs. The view takes no touch of its own: every finger still reaches the game.
 ///
 /// Called while a thumb moves, so the call's local references are popped with it: a native thread that keeps its
-/// references grows the table until the process aborts, and a drive is minutes long.
-pub fn controls(app: &AndroidApp, layout: &crate::touch::Layout, controls: crate::touch::Controls) -> bool {
+/// references grows the table until the process aborts, and a drive is minutes long. A failure is answered with its
+/// reason rather than a `false`, because a view that is never added looks exactly like one that is not drawn.
+pub fn controls(
+    app: &AndroidApp,
+    layout: &crate::touch::Layout,
+    controls: crate::touch::Controls,
+) -> Result<(), String> {
     // SAFETY: the activity outlives the call, as in `call`.
     let Ok(vm) = (unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }) else {
-        return false;
+        return Err("no Java VM".to_owned());
     };
     let Ok(mut env) = vm.attach_current_thread() else {
-        return false;
+        return Err("the thread could not attach to the Java VM".to_owned());
     };
     let mut fractions = Vec::with_capacity(18);
     fractions.push(layout.steering);
@@ -167,19 +172,21 @@ pub fn controls(app: &AndroidApp, layout: &crate::touch::Layout, controls: crate
         if controls.handbrake { 1.0 } else { 0.0 },
         if controls.recover { 1.0 } else { 0.0 },
     ];
-    env.with_local_frame(8, |env| controls_in(env, app, &fractions, &state)).unwrap_or(false)
+    let shown = env.with_local_frame(12, |env| controls_in(env, app, &fractions, &state)).map_err(|e| e.to_string())?;
+    shown
 }
 
-/// The body of [`controls`], inside its local reference frame.
+/// The body of [`controls`], inside its local reference frame: `Ok(None)` when the call reached Java and the view is
+/// there, `Ok(Some(reason))` when Java said it could not be added, `Err` when the call itself failed.
 fn controls_in(
     env: &mut jni::JNIEnv,
     app: &AndroidApp,
     fractions: &[f32],
     state: &[f32; 5],
-) -> jni::errors::Result<bool> {
+) -> jni::errors::Result<Result<(), String>> {
     let activity = unsafe { jni::objects::JObject::from_raw(app.activity_as_ptr().cast()) };
     let Some(class) = class(env, &activity, CONTROLS) else {
-        return Ok(false);
+        return Ok(Err(format!("{CONTROLS} is not in the APK")));
     };
     let boxes = env.new_float_array(fractions.len() as i32)?;
     let thumbs = env.new_float_array(state.len() as i32)?;
@@ -192,15 +199,32 @@ fn controls_in(
         jni::objects::JValue::Object(&boxes),
         jni::objects::JValue::Object(&thumbs),
     ];
-    let shown = env
-        .call_static_method(&class, "show", CONTROLS_SHOW, &args)
-        .ok()
-        .and_then(|value| value.z().ok())
-        .unwrap_or(false);
-    if !shown {
-        clear_exception(env, "Controls.show");
+    let shown = env.call_static_method(&class, "show", CONTROLS_SHOW, &args).and_then(|value| value.z());
+    let shown = match shown {
+        Ok(shown) => shown,
+        Err(e) => {
+            clear_exception(env, "Controls.show");
+            return Ok(Err(format!("Controls.show threw: {e}")));
+        }
+    };
+    if shown {
+        return Ok(Ok(()));
     }
-    Ok(shown)
+    clear_exception(env, "Controls.show");
+    // Java kept the reason its view could not be added; it is the only thing that says which way it failed.
+    let reason = match env.call_static_method(&class, "failure", "()Ljava/lang/String;", &[]) {
+        Ok(value) => match value.l() {
+            Ok(object) if !object.is_null() => {
+                let text = jni::objects::JString::from(object);
+                env.get_string(&text).map(|text| String::from(text)).unwrap_or_default()
+            }
+            _ => String::new(),
+        },
+        Err(_) => String::new(),
+    };
+    let reason = if reason.is_empty() { "Controls.show said no".to_owned() } else { reason };
+    clear_exception(env, "Controls.failure");
+    Ok(Err(reason))
 }
 
 /// The process's proportional set size in bytes (`Overlay.memory`); 0 when the phone does not say.

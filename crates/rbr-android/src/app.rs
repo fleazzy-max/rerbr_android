@@ -360,6 +360,9 @@ struct Shell {
     step: Option<f32>,
     /// What the controls view was last told, so a repaint is asked for only when a thumb asks for something new.
     controls_shown: Option<[f32; 5]>,
+    /// Whether the view has been drawn once, and whether a failure has been logged once: two lines for the log.
+    controls_drawn: bool,
+    controls_reported: bool,
     /// The stage camera's distance multiplier (`stage_camera` in `settings.txt`), read at every start.
     stage_camera: f32,
     /// The stage whose files read (`track-4_E`) and the install root it was read under. The texture archive and the
@@ -1298,8 +1301,23 @@ impl Shell {
             return;
         }
         let Some(app) = self.app.clone() else { return };
-        if crate::ui::controls(&app, &self.layout, controls) {
-            self.controls_shown = Some(state);
+        match crate::ui::controls(&app, &self.layout, controls) {
+            Ok(()) => {
+                self.controls_shown = Some(state);
+                if !self.controls_drawn {
+                    self.controls_drawn = true;
+                    logging::info(&format!(
+                        "controls: drawn on the screen from the layout the input reads: {}",
+                        self.layout.line()
+                    ));
+                }
+            }
+            // Once, with the reason: a view that is never added and one that is not drawn look the same on a phone.
+            Err(e) if !self.controls_reported => {
+                self.controls_reported = true;
+                logging::error(&format!("controls: the touch controls could not be shown: {e}"));
+            }
+            Err(_) => {}
         }
     }
 
