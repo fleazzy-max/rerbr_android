@@ -2,7 +2,10 @@
 # On macOS the tests also run against the published recordings (scripts/fetch-test-data.sh); the tests that need the
 # retail files still skip.
 name: CI
-on: [push, pull_request]
+on:
+  push:
+    paths-ignore: ["**/*.md"]
+  pull_request:
 
 jobs:
   rust:
