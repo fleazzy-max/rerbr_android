@@ -24,3 +24,4 @@ __pycache__/
 
 # The phone's crash log is evidence to read, not a file for the repository.
 /crash.log
+/settings.txt
