@@ -275,6 +275,18 @@ impl Runner {
         self.set_typed(Typed::lift(&self.raw, car, stage));
     }
 
+    /// Re-installs the typed state after a write lowered it (`Runner::image_mut`), for a caller that must keep
+    /// stepping: `lift_on_demand` outside construction is an assertion, not a slow path, so a run left with nothing
+    /// held panics on the first binding that asks.
+    pub fn rehold(&self) {
+        let car = self.raw.u32(CAR_PTR);
+        if car == 0 {
+            return;
+        }
+        let stage = self.stage.get_or_init(|| Arc::new(Stage::lift(&self.raw))).clone();
+        self.set_typed(Typed::lift(&self.raw, car, stage));
+    }
+
     /// The typed state for a binding that asks for it during [`Runner::construct`] (`UpdateA720`): lifted for the
     /// asking binding's frame only and lowered on exit. Outside `construct`, stepping must have installed `Typed` at
     /// boot via [`Runner::set_typed`].

@@ -381,6 +381,9 @@ impl<'a> Live<'a> {
         }
         let was = rbr_physics::step::read::set_max_time_step(&self.playback.runner, seconds)
             .ok_or("the image holds no physics definition to set a step on")?;
+        // The write lowers the held typed state (`Runner::image_mut`); the engine asserts on the next binding that
+        // asks for it outside construction, so it is put back before the run steps again.
+        self.playback.runner.rehold();
         self.clock.step = seconds;
         Ok(was)
     }
