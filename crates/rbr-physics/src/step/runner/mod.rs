@@ -271,6 +271,9 @@ impl Runner {
         if car == 0 {
             return;
         }
+        // The definitions address NGP's per-car words from its base, as the boot's own lift does: without the scope
+        // the lift builds a `Defs` with no NGP hooks and `Defs::ngp` asserts.
+        let _ngp = crate::ngp::layout::address::Scope::new(self.ngp_base);
         let stage = self.stage.get_or_init(|| Arc::new(Stage::lift(&self.raw))).clone();
         self.set_typed(Typed::lift(&self.raw, car, stage));
     }
