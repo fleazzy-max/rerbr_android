@@ -214,6 +214,15 @@ fn drive(
         stage_data.number
     ));
 
+    // The step is written by the boot, before it installs the typed state (a later write lowers that state and the
+    // engine asserts on it). Refused outside 1-20 ms, as the desktop's `Live::set_step` is.
+    if let Some(seconds) = step {
+        if (0.001..=0.020).contains(&seconds) {
+            rbr_physics::step::read::request_step(seconds);
+        } else {
+            say(&format!("physics: step {} ms was refused: a step is 1-20 ms", seconds * 1000.0));
+        }
+    }
     let started = Instant::now();
     let mut live = Live::boot(&data, stage, &race, &stage_data, MarkerSettings::default(), false)?;
     let boot_ms = started.elapsed().as_millis();
@@ -222,16 +231,9 @@ fn drive(
     // number so the report's "of real time" is measured against the step the run is actually taking.
     let mut period = PERIOD;
     let mut step_line = format!("the image's own {:.2} ms", live.step_clock().step * 1000.0);
-    if let Some(seconds) = step {
-        match live.set_step(seconds) {
-            Ok(was) => {
-                period = f64::from(seconds);
-                let now = live.step_clock().step;
-                step_line =
-                    format!("{:.2} ms from settings.txt (the image's own was {:.2} ms)", now * 1000.0, was * 1000.0);
-            }
-            Err(e) => say(&format!("physics: step {} ms was refused: {e}", seconds * 1000.0)),
-        }
+    if step.is_some() && (live.step_clock().step * 1000.0 - 1.0).abs() > f32::EPSILON {
+        period = f64::from(live.step_clock().step);
+        step_line = format!("{:.2} ms from settings.txt", period * 1000.0);
     }
     live.pace(period);
     *handles.line.lock().expect("the line slot") = format!("physics: booted in {boot_ms} ms; driving");

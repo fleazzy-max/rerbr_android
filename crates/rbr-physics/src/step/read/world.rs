@@ -124,6 +124,22 @@ pub fn max_time_step(runner: &Runner) -> f32 {
 /// Sets the step the engine takes (`MaxTimeStep`) on the running image, and answers the one it replaced. `None` when
 /// there is no physics definition to write to. The image is written through the runner's own handle, so the typed state
 /// a later step lifts reads the new value rather than a copy of the old.
+static REQUESTED_STEP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Asks the next boot to write `MaxTimeStep` **before** it installs the typed state. A write after the install lowers
+/// that state (`Runner::image_mut`), and the engine asserts on the first binding that asks for it outside construction
+/// (`lift_on_demand`: "Typed must be installed at boot via Runner::set_typed before stepping"), so the write has to
+/// happen while nothing is held. Zero bits means no request.
+pub fn request_step(seconds: f32) {
+    REQUESTED_STEP.store(seconds.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Takes the boot's requested step, once: `None` when none was asked for.
+pub fn take_requested_step() -> Option<f32> {
+    let bits = REQUESTED_STEP.swap(0, std::sync::atomic::Ordering::Relaxed);
+    (bits != 0).then(|| f32::from_bits(bits))
+}
+
 pub fn set_max_time_step(runner: &Runner, seconds: f32) -> Option<f32> {
     let mut image = runner.image_mut();
     crate::step::timekeeper::layout::set_max_time_step(&mut image, seconds)

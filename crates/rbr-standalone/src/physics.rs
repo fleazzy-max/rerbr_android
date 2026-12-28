@@ -201,6 +201,11 @@ pub fn boot_playback(
         .map_err(|e| format!("the boot's CCar::UpdateA720: {} in {}", why(e.as_ref()), chain(&playback.runner)))?;
     let mut car_boot = boot::car_typed(&boot::read_boot_inputs(playback.runner.image(), &image), race);
     boot::ngp_init(&mut playback.runner.image_mut(), &image, &mut car_boot);
+    // The step the player asked for is written here, while nothing is held: after `set_typed` the write would lower
+    // the held state and the engine asserts on the next binding that asks for it.
+    if let Some(seconds) = rbr_physics::step::read::take_requested_step() {
+        rbr_physics::step::read::set_max_time_step(&playback.runner, seconds);
+    }
     let mem = playback.runner.image();
     let mut entities = image.entities.clone();
     entities.finish_boot(mem);
