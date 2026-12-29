@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app's activity is `RerbrActivity`, a NativeActivity with one addition: it ends the process when it is
+     destroyed, because winit cannot make a second event loop in one process. `android-activity` loads
+     `librbr_android.so` and calls `android_main`; the rest of the app is Rust. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- wgpu prefers Vulkan 1.0.3 and falls back to OpenGL ES 3.0 and then to the software adapter, so neither is
+         required: a phone without Vulkan installs the app and runs it slowly rather than being told it cannot. -->
+    <uses-feature
+        android:name="android.hardware.vulkan.version"
+        android:version="0x400003"
+        android:required="false" />
+
+    <uses-feature
+        android:glEsVersion="0x00030000"
+        android:required="false" />
+
+    <!-- The game files are read in place, and a folder the player picks outside the app's own (Android/media/...) is
+         unreadable by path without all-files access. A sideloaded debug build asks for it; the app also works with no
+         permission at all when the game is copied into Android/media/dev.rerbr.android/. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- Android 10 and older instead: reading the game folder there needs this one, asked for when the picker opens. -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
+
+    <application
+        android:allowBackup="false"
+        android:hasCode="true"
+        android:icon="@drawable/ic_launcher"
+        android:label="ReRBR"
+        android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+
+        <!-- The start screen: plain Android views, so it works with no GPU device and no game files. It is what the
+             launcher opens; Play starts the game activity below. -->
+        <activity
+            android:name="dev.rerbr.android.StartActivity"
+            android:exported="true"
+            android:label="ReRBR"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.Material.NoActionBar">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name="dev.rerbr.android.RerbrActivity"
+            android:configChanges="orientation|keyboard|keyboardHidden|navigation|screenSize|screenLayout|smallestScreenSize|uiMode|density|layoutDirection"
+            android:exported="false"
+            android:label="ReRBR"
+            android:launchMode="singleTask"
+            android:screenOrientation="landscape">
+
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="rbr_android" />
+        </activity>
+    </application>
+</manifest>
