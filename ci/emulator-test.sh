@@ -90,6 +90,10 @@ else
 fi
 
 sleep 25
+# A thumb held on the throttle: the touch path is what turns a press into a control, and the app logs the control it
+# set. The swipe holds the touch through the screenshot, which is taken while it is down.
+adb shell input swipe 496 240 496 240 4000 &
+sleep 2
 adb logcat -d > logcat.txt
 adb exec-out screencap -p > screen.png || true
 echo "== our lines"
@@ -112,6 +116,14 @@ if ! grep -qE "scene:|physics:" logcat.txt; then
 fi
 
 echo "no crash, and the game is running"
+
+# The controls are drawn and the touch path reaches them: a held thumb on the throttle box sets the throttle.
+if ! grep -q "throttle 1.00" logcat.txt; then
+    echo "::error title=No touch::a held thumb on the throttle did not reach the controls"
+    grep -E "ReRBR.*touch: " logcat.txt | tail -5 || echo "(none)"
+    exit 1
+fi
+echo "a held thumb reached the throttle"
 
 # The present mode has to be shown to work without a phone in hand: the first run logs the mode it chose and the modes
 # the surface offers, the second asks for immediate and must log that it got it.
