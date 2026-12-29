@@ -6,7 +6,7 @@ name: android
 
 on:
   push:
-    branches: [android-arm64]
+    branches: [android-arm64, native-physics]
     paths-ignore: ["**/*.md"]
   pull_request:
   workflow_dispatch:
