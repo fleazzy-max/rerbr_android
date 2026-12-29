@@ -716,3 +716,21 @@ Verified: `cargo check -p rbr-android --target aarch64-linux-android` exit 0, an
 `cargo check -p rbr-standalone --bins` exit 0, so the desktop still builds.
 
 Not yet: the native physics, the gamepad, the step, and any device run.
+
+### Milestone: the port builds on upstream
+
+CI run [52416943442](https://github.com/fleazzy-max/rerbr_android/actions/runs/52416943442):
+`apk` and `emulator` both green on `native-physics`, the branch cut from upstream `main`. The desktop
+still builds (`cargo check -p rbr-standalone --bins` exit 0).
+
+Three link and manifest facts this cost:
+
+- `[profile.android]` (`inherits = "release"`, `debug = 1`) has to exist in the root manifest; the
+  APK job builds with `--profile android`.
+- `rbr-standalone` reaches `rbr-btb` unconditionally now, which reaches `rbr-image` and its ISPC
+  object, which names `__gxx_personality_v0`. No Android library defines it, so the app defines an
+  empty one: the kernel throws nothing and the routine is never entered.
+- The Gradle project and `keystore/debug.jks` have to be in the tree on any branch that builds the
+  APK, or every build is signed with a new key and will not install over the last one.
+
+Not yet: the native physics, the gamepad, the step, and any device run of this branch.
