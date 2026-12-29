@@ -744,3 +744,16 @@ lit while held. The text writes after the controls in the same buffer, at `contr
 
 Compiled: `cargo check -p rbr-android --target aarch64-linux-android` exit 0. The CI log says
 `controls: the overlay is drawn over the scene` once, and the emulator's screenshot is the picture.
+
+### What the emulator run showed (run 52419412199)
+
+`apk` and `emulator` green. The logcat artifact says `controls: the overlay is drawn over the scene`, and the
+screenshot's bottom-left band holds the steering bar's colour, `(49, 49, 58)`: the controls are drawn.
+
+Two things that run did not settle, and one that it did:
+
+- The picture occupies the bottom-left half of the emulator's screen, not the whole of it. The swapchain is
+  configured at `fit(window, scale)` (half the window at scale 0.5) and the emulator's compositor does not
+  stretch it. Whether a real phone stretches it is a question only the phone answers.
+- The controls' *lit* state is not in that screenshot: nothing held the throttle when it was taken.
+- The physics stepped: `physics: 31 steps, cube at (0.00, 1.51, 0.00) m`, the stub body falling.
