@@ -757,3 +757,25 @@ Two things that run did not settle, and one that it did:
   stretch it. Whether a real phone stretches it is a question only the phone answers.
 - The controls' *lit* state is not in that screenshot: nothing held the throttle when it was taken.
 - The physics stepped: `physics: 31 steps, cube at (0.00, 1.51, 0.00) m`, the stub body falling.
+
+### Milestone: a held thumb reaches the throttle (run 52420898038)
+
+The emulator job now holds a thumb on the throttle box through the screenshot and fails the run if the app never
+logs it. It logs `touch: steering 0.00, throttle 1.00, brake 0.00, handbrake false`, and the screenshot holds
+9,277 pixels of the lit colour `(242, 189, 56)`: the touch path, the control state and the drawing all agree.
+
+Verified by that run, and by nothing else:
+
+- the port builds on upstream `main` (`apk` and `emulator` green),
+- the controls are drawn, and a press lights the one it lands on,
+- the physics steps and the stub body falls.
+
+Still open, in the order they matter:
+
+1. The picture occupies part of the emulator's screen. Needs one look at a real phone to say whether that is the
+   emulator's compositor or the app.
+2. No stage and car drive yet: the app boots the game's own physics only when the game files and the NGP pack are
+   in place, and the pack is the player's to supply.
+3. No gamepad: `rbr-gameplay/src/steering.rs` has the model (`stick`, `Steering`), but nothing on Android feeds it.
+4. No number from a real phone since the rebase: the emulator is x86_64 on SwiftShader and says nothing about
+   arm64.
