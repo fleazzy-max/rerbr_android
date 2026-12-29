@@ -63,3 +63,9 @@ mod logging;
 
 #[cfg(target_os = "android")]
 pub use app::android_main;
+
+/// The C++ personality routine the ISPC object of `rbr-image` names and no Android library defines. The kernel
+/// throws nothing, so it is never entered: the definition only satisfies the linker.
+#[cfg(all(target_os = "android", target_arch = "aarch64"))]
+#[no_mangle]
+pub extern "C" fn __gxx_personality_v0() {}
