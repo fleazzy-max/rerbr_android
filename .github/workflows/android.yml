@@ -1,0 +1,249 @@
+# The Android APK: `crates/rbr-android` as an arm64 library, packaged by Gradle into a debug APK the phone installs.
+# The desktop packages stay in `release.yml`; nothing here changes them.
+#
+# Every version is pinned: the Rust from `rust-toolchain.toml`, the NDK, `cargo-ndk`, Gradle and the SDK packages.
+name: android
+
+on:
+  push:
+    branches: [android-arm64]
+    paths-ignore: ["**/*.md"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # r27c: the NDK the port was first built with, locally and here.
+  NDK_VERSION: r27c
+  CARGO_NDK_VERSION: 4.1.2
+  GRADLE_VERSION: 8.11.1
+  # arm64 for the phones and x86_64 for the emulator: the physics engine reserves four gigabytes of address space
+  # (rbr-physics/src/mem/pages.rs), which a 32-bit process cannot have, so there is no 32-bit ARM build.
+  ABIS: arm64-v8a x86_64
+  # Vulkan 1.0 is API 24, the lowest this is written against.
+  API_LEVEL: "24"
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust 1.97.1 and the Android targets
+        uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android-arm64-armv7
+
+      - name: JDK 17 (Gradle and apksigner)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Android SDK packages
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          "$sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      # Restored before the downloads below, so a warm run skips them.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/android-ndk-${{ env.NDK_VERSION }}
+            ~/gradle-${{ env.GRADLE_VERSION }}
+            ~/.gradle/caches
+          key: android-toolchain-${{ env.NDK_VERSION }}-${{ env.GRADLE_VERSION }}
+
+      - name: NDK ${{ env.NDK_VERSION }}
+        run: |
+          set -euo pipefail
+          dir="$HOME/android-ndk-$NDK_VERSION"
+          if [ ! -d "$dir" ]; then
+            curl -sSL -o /tmp/ndk.zip "https://dl.google.com/android/repository/android-ndk-$NDK_VERSION-linux.zip"
+            unzip -q /tmp/ndk.zip -d "$HOME"
+            rm /tmp/ndk.zip
+          fi
+          echo "ANDROID_NDK_HOME=$dir" >> "$GITHUB_ENV"
+          "$dir/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version | head -n 1
+
+      - name: cargo-ndk ${{ env.CARGO_NDK_VERSION }}
+        run: |
+          if ! command -v cargo-ndk > /dev/null; then
+            cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+          fi
+          cargo ndk --version
+
+      - name: Gradle ${{ env.GRADLE_VERSION }}
+        run: |
+          set -euo pipefail
+          if [ ! -x "$HOME/gradle-$GRADLE_VERSION/bin/gradle" ]; then
+            curl -sSL -o /tmp/gradle.zip "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip"
+            unzip -q /tmp/gradle.zip -d "$HOME"
+            rm /tmp/gradle.zip
+          fi
+          echo "$HOME/gradle-$GRADLE_VERSION/bin" >> "$GITHUB_PATH"
+
+      - name: The key every build is signed with
+        run: |
+          set -euo pipefail
+          test -f keystore/debug.jks
+          echo "keystore/debug.jks is in the tree, so every APK is signed with the same key and installs over the last one"
+
+      - name: The host tests
+        run: |
+          set -euo pipefail
+          cargo test -p rbr-android --no-fail-fast 2>&1 | tail -40
+
+      - name: Build the libraries
+        run: |
+          set -euo pipefail
+          # `--profile android` is `release`: the debug library stepped NGP physics in 29.80 ms a step on the A04e
+          # (PORTING.md, 2026-12-22), which no frame can afford.
+          cargo ndk -t arm64-v8a -t x86_64 -P "$API_LEVEL" -o android/app/src/main/jniLibs build --profile android -p rbr-android
+          ls -lh android/app/src/main/jniLibs/*/librbr_android.so
+
+      # The APK carries the stripped library (118 MB becomes 14 MB); the symbols stay beside it, for reading a
+      # backtrace that a crash log holds as addresses.
+      - name: Strip the libraries
+        run: |
+          set -euo pipefail
+          strip="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          for abi in $ABIS; do
+            so="android/app/src/main/jniLibs/$abi/librbr_android.so"
+            cp "$so" "librbr_android-$abi-unstripped.so"
+            "$strip" --strip-unneeded "$so"
+            ls -lh "$so" "librbr_android-$abi-unstripped.so"
+          done
+
+      - name: Check the libraries
+        run: |
+          set -euo pipefail
+          for abi in $ABIS; do
+            so="android/app/src/main/jniLibs/$abi/librbr_android.so"
+            echo "== $abi"
+            readelf -h "$so" | grep -E "Class|Machine"
+            readelf -sW "$so" | grep -E "android_main|ANativeActivity_onCreate"
+            # The loader resolves every relocation at dlopen (`BIND_NOW`), so a symbol no Android library defines
+            # fails `System.loadLibrary`, which the phone reports as a `NoClassDefFoundError` on the class whose
+            # static block loaded it. APK 2 shipped `__gxx_personality_v0` that way and never started.
+            case "$abi" in
+              arm64-v8a) triple=aarch64-linux-android ;;
+              x86_64) triple=x86_64-linux-android ;;
+              *) echo "no triple for $abi"; exit 1 ;;
+            esac
+            sh android/check-library.sh "$so" \
+              "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot" "$triple" "$API_LEVEL"
+          done
+
+      - name: Assemble the debug APK
+        working-directory: android
+        run: |
+          set -euo pipefail
+          # A rate-limited artifact server fails the whole build; a fresh attempt re-resolves what it missed.
+          for attempt in 1 2 3; do
+            if gradle assembleDebug --no-daemon --stacktrace; then
+              exit 0
+            fi
+            echo "gradle attempt $attempt failed, retrying in 30s" >&2
+            sleep 30
+          done
+          exit 1
+
+      - name: Check the APK
+        run: |
+          set -euo pipefail
+          aapt2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+          apk="android/app/build/outputs/apk/debug/app-debug.apk"
+          ls -lh android/app/build/outputs/apk/debug/
+          echo "== $apk"
+          unzip -l "$apk" | grep -E "lib/|classes.dex"
+          # Both libraries are in the one APK, and each is byte for byte the one that was built.
+          for abi in $ABIS; do
+            unzip -p "$apk" "lib/$abi/librbr_android.so" > /tmp/from-apk.so
+            cmp /tmp/from-apk.so "android/app/src/main/jniLibs/$abi/librbr_android.so"
+          done
+          # The activity is Java now (it ends the process on destroy), so the dex and the launcher entry matter.
+          "$aapt2" dump badging "$apk" | grep -E "package:|launchable-activity|native-code"
+          # 0x18 is 24: the lowest API this is built for, read from the binary manifest rather than the badging line.
+          "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" | grep -E "minSdkVersion|targetSdkVersion"
+          # The folder picker reads a folder the player chose, which needs this on Android 11 and later.
+          "$aapt2" dump badging "$apk" | grep -E "uses-permission" || echo "(no permissions)"
+
+      - name: Check the signature is the repository's key
+        run: |
+          set -euo pipefail
+          apksigner="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$apksigner" verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk \
+            | grep -E "Signer #1 certificate (DN|SHA-256)" || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rerbr-android-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Compress the symbols
+        run: gzip -9 librbr_android-*-unstripped.so
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rerbr-android-debug-symbols
+          path: librbr_android-*-unstripped.so.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  # The emulator is the only place a build runs before the phone, and the check that catches what the compiler cannot:
+  # a wgpu validation panic, a missing shader entry point, a crash in the first frame. It boots an x86_64 device,
+  # installs the x86_64 APK, starts the game, and fails the run on a crash rather than warning about one.
+  emulator:
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # The check is a file in the repository, so the job needs the repository as well as the APK.
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: rerbr-android-debug-apk
+          path: apk
+
+      - name: Let the emulator use the machine's virtualisation
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Boot it, install, start the game, read the log
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: sh ci/emulator-test.sh
+
+      - name: Keep the log and the screen either way
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-logcat
+          path: |
+            logcat.txt
+            logcat-immediate.txt
+            logcat-picked.txt
+            screen.png
+            ui.xml
+          if-no-files-found: warn
+          retention-days: 7
