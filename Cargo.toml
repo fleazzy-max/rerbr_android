@@ -57,3 +57,7 @@ codegen-units = 16
 [profile.play]
 inherits = "release"
 lto = "fat"
+
+[profile.android]
+inherits = "release"
+debug = 1
