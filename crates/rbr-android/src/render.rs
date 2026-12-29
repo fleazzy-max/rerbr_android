@@ -388,6 +388,8 @@ pub struct Scene {
     overlay_pipeline: wgpu::RenderPipeline,
     overlay_vertices: wgpu::Buffer,
     overlay_count: u32,
+    control_count: u32,
+    text_count: u32,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
@@ -691,6 +693,8 @@ impl Scene {
             overlay_pipeline,
             overlay_vertices,
             overlay_count: 0,
+            control_count: 0,
+            text_count: 0,
             vertices,
             indices,
             index_count: ground_indices.len() as u32,
@@ -794,6 +798,55 @@ impl Scene {
             .collect()
     }
 
+    /// Puts the driving controls on the screen: the steering strip and its knob, the pedals, the handbrake and the
+    /// restart box, each lit while it is held.
+    ///
+    /// Opaque, because the text pipeline replaces the pixel rather than blending with it: a dark control reads on the
+    /// road, and a bright one reads on the dark.
+    pub fn set_controls(
+        &mut self,
+        queue: &wgpu::Queue,
+        layout: &crate::touch::Layout,
+        controls: &crate::touch::Controls,
+    ) {
+        const DIM: [f32; 3] = [0.20, 0.19, 0.23];
+        const HELD: [f32; 3] = [0.95, 0.74, 0.22];
+        const KNOB: [f32; 3] = [0.62, 0.61, 0.66];
+        // A box in screen fractions from the top left, in the overlay space: x -1..1 left to right, y 1..-1 top to
+        // bottom.
+        fn quad(out: &mut Vec<Vertex>, [x, y, w, h]: [f32; 4], colour: [f32; 3]) {
+            let (x0, x1) = (-1.0 + 2.0 * x, -1.0 + 2.0 * (x + w));
+            let (y0, y1) = (1.0 - 2.0 * y, 1.0 - 2.0 * (y + h));
+            for (x, y) in [(x0, y0), (x1, y0), (x1, y1), (x0, y0), (x1, y1), (x0, y1)] {
+                out.push(Vertex { position: [x, y, 0.0], colour, uv: [0.0, 0.0] });
+            }
+        }
+        let mut vertices = Vec::with_capacity(256);
+        // The whole left edge steers, so the bar says where the thumb may go and the knob says where the wheel is.
+        let strip = [0.02, 0.86, (layout.steering - 0.04).max(0.02), 0.10];
+        quad(&mut vertices, strip, DIM);
+        let knob = 0.05;
+        let knob_x = strip[0] + (strip[2] - knob) * (controls.steering + 1.0) * 0.5;
+        quad(&mut vertices, [knob_x, strip[1] + 0.02, knob, strip[3] - 0.04], KNOB);
+        for (box_, lit) in [
+            (layout.brake, controls.brake > 0.0),
+            (layout.throttle, controls.throttle > 0.0),
+            (layout.handbrake, controls.handbrake),
+            (layout.recover, controls.recover),
+        ] {
+            let [x, y, w, h] = box_;
+            let inset = 0.02;
+            let colour = if lit { HELD } else { DIM };
+            quad(&mut vertices, [x + inset, y + inset, w - 2.0 * inset, h - 2.0 * inset], colour);
+        }
+        let take = vertices.len().min(OVERLAY_VERTICES);
+        self.control_count = take as u32;
+        self.overlay_count = self.control_count + self.text_count;
+        if take > 0 {
+            queue.write_buffer(&self.overlay_vertices, 0, bytemuck::cast_slice(&vertices[..take]));
+        }
+    }
+
     /// Why the textured pipeline could not be built, when it could not.
     pub fn texture_error(&self) -> Option<&str> {
         self.texture_error.as_deref()
@@ -823,10 +876,12 @@ impl Scene {
                 vertices.push(Vertex { position: [x, y, 0.0], colour, uv: [0.0, 0.0] });
             }
         }
-        let take = vertices.len().min(OVERLAY_VERTICES);
-        self.overlay_count = take as u32;
+        let take = vertices.len().min(OVERLAY_VERTICES - self.control_count as usize);
+        self.text_count = take as u32;
+        self.overlay_count = self.control_count + self.text_count;
         if take > 0 {
-            queue.write_buffer(&self.overlay_vertices, 0, bytemuck::cast_slice(&vertices[..take]));
+            let offset = self.control_count as u64 * std::mem::size_of::<Vertex>() as u64;
+            queue.write_buffer(&self.overlay_vertices, offset, bytemuck::cast_slice(&vertices[..take]));
         }
     }
 

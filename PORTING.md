@@ -734,3 +734,13 @@ Three link and manifest facts this cost:
   APK, or every build is signed with a new key and will not install over the last one.
 
 Not yet: the native physics, the gamepad, the step, and any device run of this branch.
+
+### Milestone: the controls are drawn
+
+`touch.rs` had the layout and the hit testing, but nothing drew them: the player steered with invisible zones.
+`Scene::set_controls` now puts them in the overlay pipeline's buffer, which the text already used: the
+steering bar with a knob at the wheel's position, and the brake, throttle, handbrake and restart boxes,
+lit while held. The text writes after the controls in the same buffer, at `control_count`.
+
+Compiled: `cargo check -p rbr-android --target aarch64-linux-android` exit 0. The CI log says
+`controls: the overlay is drawn over the scene` once, and the emulator's screenshot is the picture.

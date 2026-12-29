@@ -333,6 +333,8 @@ struct Shell {
     overlay_reported: bool,
     /// The status line as it was last written, drawn by the renderer as well as the Java overlay.
     status_line: String,
+    /// Whether the control overlay has been reported as drawn, so the log says so once.
+    controls_logged: std::cell::Cell<bool>,
     /// What the stage turned out to be: its name and its size, or why it could not be read.
     stage_line: String,
     /// The stage's triangles and start, once one has been read: the scene uploads them when it is built.
@@ -1158,6 +1160,12 @@ impl Shell {
                 *self.status_shown.borrow_mut() = Some(status.clone());
             }
             scene.draw(&mut encoder, &view, background);
+            // The controls, every frame: the knob follows the thumb and the boxes light while they are held.
+            scene.set_controls(&gpu.queue, &self.layout, &self.shown);
+            if !self.controls_logged.get() {
+                self.controls_logged.set(true);
+                logging::info("controls: the overlay is drawn over the scene");
+            }
             scene.draw_overlay(&mut encoder, &view);
             let (nanos, frames) = self.frame_cpu.get();
             self.frame_cpu.set((nanos + started.elapsed().as_nanos(), frames + 1));
