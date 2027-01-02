@@ -794,3 +794,23 @@ green runs had hidden: `clippy` with `-D warnings` over the workspace. `Launch::
 
 Verified locally: `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all -- --check`,
 `cargo test -p rbr-android` and `cargo check -p rbr-standalone --bins` all clean.
+
+### What the runs said (61cd99503)
+
+`android` run 53262767551: `apk` and `emulator` both green — the app builds and starts with the physical driver.
+The emulator's stub install has no stage, so the run shows the failure being graceful rather than the car driving:
+`stage: loading...`, `game lists: 0 cars, 0 stages`, physics still stepping the stub body, no crash and no panic.
+Nothing in this repository can boot a stage: the game's own files are the player's, and CI never gets them.
+
+`CI` run 53262767412: ubuntu and macos `rust` jobs green, windows still queued when this was written. That is the
+workflow that had been failing since the rebase; it now passes clippy with `-D warnings`.
+
+### Why there is no gamepad yet
+
+winit's Android backend turns **every** `MotionEvent` into a touch: `handle_input_event` reads
+`MotionAction::Move` and sends `WindowEvent::Touch` with the pointer's x/y. A pad's stick therefore arrives as a
+phantom touch and its axes are lost, while its buttons arrive as `Key::Unidentified` (`keycodes.rs` says so in a
+comment: "Gamepad events should be exposed through a separate API"). So a pad cannot be read through the event loop
+the app uses. Real support means reading `InputEvent::MotionEvent` ourselves — either by polling the device's axes
+over JNI each frame, or by dropping winit's loop for `android-activity`'s `poll_events` and driving the surface by
+hand. Both are changes to the app's spine, not a key mapping.
