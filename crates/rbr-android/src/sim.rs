@@ -149,6 +149,7 @@ fn quaternion_matrix(q: [f32; 4]) -> [[f32; 3]; 3] {
     ]
 }
 
+#[allow(clippy::neg_cmp_op_on_partial_ord)] // `!(x > 0.0)` is the NaN guard, and it reads as one
 fn normalise4(q: [f32; 4]) -> [f32; 4] {
     let length = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
     if !(length > 0.0) || !length.is_finite() {

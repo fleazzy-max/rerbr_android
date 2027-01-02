@@ -779,3 +779,18 @@ Still open, in the order they matter:
 3. No gamepad: `rbr-gameplay/src/steering.rs` has the model (`stick`, `Steering`), but nothing on Android feeds it.
 4. No number from a real phone since the rebase: the emulator is x86_64 on SwiftShader and says nothing about
    arm64.
+
+### Milestone: our own car on the stage, and no NGP DLL in the path
+
+The driver now boots the stage alone (`Live::boot_physical`) and hands `Live` our car
+(`set_physical_car`): `rerbr-car-physics` and the tyre model, built from the chosen car's spec core with the
+`curve` engine, so the car is stepped natively and NGP's DLL is neither run nor needed. The pose the renderer
+draws comes from that car (`Live::physical_pose`, added for it), not from the parked image car.
+
+This also fixes what the `CI` workflow had been failing on since the rebase, which the `android` workflow's
+green runs had hidden: `clippy` with `-D warnings` over the workspace. `Launch::new` needed `Default` now that
+`rbr-standalone` is a library, and `rbr-android`, which is in the workspace, was carrying host-side warnings
+(dead code off Android, a private `Vertex` in public signatures, a few style lints).
+
+Verified locally: `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all -- --check`,
+`cargo test -p rbr-android` and `cargo check -p rbr-standalone --bins` all clean.

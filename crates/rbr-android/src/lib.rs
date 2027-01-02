@@ -9,6 +9,8 @@
 //! The crate is Android only: off Android it compiles to nothing but the two modules the host tests cover, so the
 //! workspace's desktop builds, tests and clippy runs are untouched.
 
+#![cfg_attr(not(target_os = "android"), allow(dead_code))]
+
 #[cfg(any(target_os = "android", test))]
 mod car;
 #[cfg(any(target_os = "android", test))]

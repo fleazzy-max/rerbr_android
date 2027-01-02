@@ -102,6 +102,7 @@ impl Field {
     }
 
     /// Where the ray straight down at `(x, z)` meets the triangle, and the triangle's upward normal.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)] // `!(x > 0.0)` is the NaN guard, and it reads as one
     fn hit(&self, corners: &[[f32; 3]; 3], x: f32, z: f32) -> Option<(f32, [f32; 3])> {
         let [a, b, c] = *corners;
         // The barycentric weights of (x, z) in the triangle's x/z projection.
@@ -185,7 +186,7 @@ mod tests {
     fn the_surface_nearest_the_car_is_the_one_it_stands_on() {
         // Two floors, 10 m apart in y, over the same footprint: a car on the lower one stays on it.
         let mut geometry = quad(0.0);
-        let mut upper = quad(10.0);
+        let upper = quad(10.0);
         let offset = geometry.positions.len() as u32;
         geometry.positions.extend(upper.positions.clone());
         geometry.uvs.extend(upper.uvs.clone());

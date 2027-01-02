@@ -1058,7 +1058,7 @@ mod tests {
     fn the_reach_says_where_the_geometry_is() {
         let positions = [[1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [3.0, 0.0, 0.0], [4000.0, 0.0, 0.0]];
         let [p50, p90, p99, farthest] = reach(&positions, [0.0, 0.0, 0.0]).unwrap();
-        assert!(p50 >= 1.0 && p50 <= 3.0, "half the vertices are close: {p50}");
+        assert!((1.0..=3.0).contains(&p50), "half the vertices are close: {p50}");
         assert!(p90 >= p50 && p99 >= p90 && farthest >= p99, "the percentiles only grow");
         assert_eq!(farthest, 4000.0, "one distant vertex is the farthest");
         // A vertex that is not finite is left out rather than poisoning the sort; nothing to measure is `None`.

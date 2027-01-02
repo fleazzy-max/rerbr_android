@@ -169,6 +169,14 @@ impl Launch {
     }
 }
 
+/// The pedal closed: what `--clutch-help off` starts from. `new` is the same thing, and clippy asks for this
+/// because `rbr-standalone` is a library as well as a binary.
+impl Default for Launch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// The clutch's floor is the torque peak, or this of the highest engine speed since the go where the engine has not
 /// been that high (a start limiter under the torque peak holds it on the line).
 pub const DROOP: f32 = 0.9;

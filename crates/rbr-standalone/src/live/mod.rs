@@ -533,6 +533,7 @@ impl<'a> Live<'a> {
 
     /// The damage the car carries out of the stage ([`rally::stage_out`]): the physical car's, else NGP's handler's.
     /// The physical car's pose, for a viewer that draws it: `None` until [`Live::set_physical_car`] gives it one.
+    #[allow(dead_code)] // the binary compiles this module too and never calls it; the Android driver does
     pub fn physical_pose(&self) -> Option<rerbr_car_contract::CarPose> {
         self.physical.as_ref().map(Physical::pose)
     }

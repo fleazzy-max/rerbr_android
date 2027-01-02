@@ -114,8 +114,7 @@ mod tests {
             car.step(1.0 / 100.0, &throttle(1.0));
         }
         let moving = car.speed;
-        let mut brake = Controls::default();
-        brake.brake = 1.0;
+        let brake = Controls { brake: 1.0, ..Default::default() };
         for _ in 0..200 {
             car.step(1.0 / 100.0, &brake);
         }
@@ -148,8 +147,7 @@ mod tests {
     fn the_handbrake_slows_the_car_like_the_brake() {
         let mut hand = Car::at([0.0, 0.0, 0.0], 0.0);
         hand.speed = 10.0;
-        let mut controls = Controls::default();
-        controls.handbrake = true;
+        let controls = Controls { handbrake: true, ..Default::default() };
         for _ in 0..50 {
             hand.step(1.0 / 100.0, &controls);
         }

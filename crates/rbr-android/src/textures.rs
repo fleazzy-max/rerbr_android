@@ -261,12 +261,12 @@ pub fn downscale_to(mut width: u32, mut height: u32, mut pixels: Vec<u8>, side: 
                 for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
                     let (sx, sy) = ((2 * x + dx).min(width - 1), (2 * y + dy).min(height - 1));
                     let at = (sy as usize * width as usize + sx as usize) * 4;
-                    for channel in 0..4 {
-                        sum[channel] += u32::from(pixels[at + channel]);
+                    for (channel, total) in sum.iter_mut().enumerate() {
+                        *total += u32::from(pixels[at + channel]);
                     }
                 }
-                for channel in 0..4 {
-                    out.push((sum[channel] / 4) as u8);
+                for total in sum.iter() {
+                    out.push((total / 4) as u8);
                 }
             }
         }
@@ -289,12 +289,12 @@ pub fn mips(width: u32, height: u32, pixels: Vec<u8>) -> Vec<Vec<u8>> {
                 for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
                     let (sx, sy) = ((2 * x + dx).min(width - 1), (2 * y + dy).min(height - 1));
                     let at = (sy as usize * width as usize + sx as usize) * 4;
-                    for channel in 0..4 {
-                        sum[channel] += u32::from(last[at + channel]);
+                    for (channel, total) in sum.iter_mut().enumerate() {
+                        *total += u32::from(last[at + channel]);
                     }
                 }
-                for channel in 0..4 {
-                    out.push((sum[channel] / 4) as u8);
+                for total in sum.iter() {
+                    out.push((total / 4) as u8);
                 }
             }
         }
@@ -337,12 +337,12 @@ fn halve(width: u32, height: u32, pixels: Vec<u8>) -> (u32, u32, Vec<u8>) {
             for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
                 let (sx, sy) = ((2 * x + dx).min(width - 1), (2 * y + dy).min(height - 1));
                 let at = (sy as usize * width as usize + sx as usize) * 4;
-                for channel in 0..4 {
-                    sum[channel] += u32::from(pixels[at + channel]);
+                for (channel, total) in sum.iter_mut().enumerate() {
+                    *total += u32::from(pixels[at + channel]);
                 }
             }
-            for channel in 0..4 {
-                out.push((sum[channel] / 4) as u8);
+            for total in sum.iter() {
+                out.push((total / 4) as u8);
             }
         }
     }

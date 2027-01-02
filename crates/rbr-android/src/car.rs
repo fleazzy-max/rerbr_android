@@ -241,7 +241,8 @@ pub fn drawable(elements: &[sgc::Element]) -> (Drawable, Vec<String>) {
         let mut names: Vec<Option<&str>> = vec![None; mesh.triangles.len()];
         for face in &mesh.faces {
             let count = face.prim_count as usize;
-            let start = (face.start_index as usize).checked_div(3).filter(|_| face.start_index as usize % 3 == 0);
+            let start =
+                (face.start_index as usize).checked_div(3).filter(|_| (face.start_index as usize).is_multiple_of(3));
             let Some(start) = start else { continue };
             let end = (start + count).min(names.len());
             if start < end {

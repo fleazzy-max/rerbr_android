@@ -55,7 +55,7 @@ pub(crate) fn dome(radius: f32, segments: usize, rings: usize) -> (Vec<Vertex>, 
         let elevation = ring as f32 / rings as f32;
         let angle = below + elevation * (std::f32::consts::FRAC_PI_2 - below);
         let (sin, cos) = angle.sin_cos();
-        let shade = ((angle / std::f32::consts::FRAC_PI_2).max(0.0)).min(1.0);
+        let shade = (angle / std::f32::consts::FRAC_PI_2).clamp(0.0, 1.0);
         let colour = [
             SKY_HORIZON[0] + (SKY_ZENITH[0] - SKY_HORIZON[0]) * shade,
             SKY_HORIZON[1] + (SKY_ZENITH[1] - SKY_HORIZON[1]) * shade,
@@ -166,7 +166,7 @@ const SUN: [f32; 3] = [0.30, 0.90, 0.32];
 /// A vertex: position in metres, then colour.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct Vertex {
+pub(crate) struct Vertex {
     position: [f32; 3],
     colour: [f32; 3],
     uv: [f32; 2],
@@ -294,6 +294,7 @@ pub fn pose(position: [f32; 3], yaw: f32) -> Mat4 {
 ///
 /// The car's model has its nose along -z and its up along +y, so the columns are the model's x, y and z axes in the
 /// stage's space. A normal of `[0, 1, 0]` gives exactly [`pose`], which is what flat ground is.
+#[allow(clippy::neg_cmp_op_on_partial_ord)] // `!(x > 0.0)` is the NaN guard, and it reads as one
 pub fn pose_on(position: [f32; 3], yaw: f32, normal: [f32; 3]) -> Mat4 {
     let (sin, cos) = yaw.sin_cos();
     let forward = [sin, 0.0, -cos];
@@ -1347,6 +1348,7 @@ fn shade(normal: [f32; 3], material: u32) -> [f32; 3] {
 }
 
 /// The light a face gets, 0.3 to 1.0 of full.
+#[allow(clippy::neg_cmp_op_on_partial_ord)] // `!(x > 0.0)` is the NaN guard, and it reads as one
 fn lit(normal: [f32; 3]) -> f32 {
     let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
     let sun = (SUN[0] * SUN[0] + SUN[1] * SUN[1] + SUN[2] * SUN[2]).sqrt();
@@ -1390,9 +1392,9 @@ mod tests {
         for yaw in [0.0, 0.4, std::f32::consts::FRAC_PI_2, -1.1, 3.0] {
             let placed = pose([0.0; 3], yaw);
             let nose = [
-                placed[0][0] * 0.0 + placed[1][0] * 0.0 + placed[2][0] * -1.0,
-                placed[0][1] * 0.0 + placed[1][1] * 0.0 + placed[2][1] * -1.0,
-                placed[0][2] * 0.0 + placed[1][2] * 0.0 + placed[2][2] * -1.0,
+                placed[0][0] * 0.0 + placed[1][0] * 0.0 + -placed[2][0],
+                placed[0][1] * 0.0 + placed[1][1] * 0.0 + -placed[2][1],
+                placed[0][2] * 0.0 + placed[1][2] * 0.0 + -placed[2][2],
             ];
             let forward = crate::drive::Car::at([0.0; 3], yaw).forward();
             for (drawn, driven) in nose.iter().zip(forward) {

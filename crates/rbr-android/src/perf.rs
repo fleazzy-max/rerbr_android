@@ -72,6 +72,16 @@ impl std::fmt::Display for Summary {
     }
 }
 
+/// The process's resident memory in MiB, from `/proc/self/status`, or 0 where that file is not there.
+///
+/// The phone's memory is the number a stage and a car are paid for out of, so every report line carries it.
+pub fn rss_mib() -> u64 {
+    let Ok(status) = std::fs::read_to_string("/proc/self/status") else { return 0 };
+    let Some(line) = status.lines().find(|line| line.starts_with("VmRSS:")) else { return 0 };
+    let kib: u64 = line.split_whitespace().nth(1).and_then(|value| value.parse().ok()).unwrap_or(0);
+    kib / 1024
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,14 +134,4 @@ mod tests {
         let line = times.summary(end + Duration::from_secs(5)).expect("the new window ended").to_string();
         assert!(line.contains("0 frames"), "{line}");
     }
-}
-
-/// The process's resident memory in MiB, from `/proc/self/status`, or 0 where that file is not there.
-///
-/// The phone's memory is the number a stage and a car are paid for out of, so every report line carries it.
-pub fn rss_mib() -> u64 {
-    let Ok(status) = std::fs::read_to_string("/proc/self/status") else { return 0 };
-    let Some(line) = status.lines().find(|line| line.starts_with("VmRSS:")) else { return 0 };
-    let kib: u64 = line.split_whitespace().nth(1).and_then(|value| value.parse().ok()).unwrap_or(0);
-    kib / 1024
 }
