@@ -26,6 +26,9 @@ use crate::sim::{self, placed};
 /// the desktop viewer sends a payload for. Under NGP's own 1/720 s substep a payload is five or six physics steps.
 pub const PERIOD: f64 = 0.007;
 
+/// Our car's engine model: the curve the profile ships with is what the desktop drives by default (`--ct-engine`).
+const ENGINE: &str = "curve";
+
 /// How often the thread says what it is doing, in payloads: a second of driving.
 const REPORT_EVERY: Duration = Duration::from_secs(1);
 
@@ -185,6 +188,7 @@ fn drive(
     use rbr_gameplay::weather::{self, Draws, Preset, Season};
     use rbr_standalone::boot::{self, Race};
     use rbr_standalone::live::Live;
+    use rbr_standalone::physics::physical;
 
     let data = Data::new(install, None);
     for line in crate::stage_files::world(&data, stage) {
@@ -209,8 +213,8 @@ fn drive(
     // A touchscreen has no gear lever yet: the game shifts for the player, as the menu's automatic gears do.
     race.options.aids.auto_gears = true;
     say(&format!(
-        "physics: booting {stage} (map {}, car {car}, {surface} on tyre {tyre} from {chosen}, automatic gears); the \
-         car is drawn where the physics puts it from the first pose",
+        "physics: booting {stage} (map {}, car {car}, {surface} on tyre {tyre} from {chosen}, automatic gears); our \
+         own car drives it, and is drawn where the physics puts it from the first pose",
         stage_data.number
     ));
 
@@ -219,7 +223,13 @@ fn drive(
         say("physics: step is not set on this branch: the physics runs at the image own step");
     }
     let started = Instant::now();
-    let mut live = Live::boot(&data, stage, &race, &stage_data, MarkerSettings::default(), false)?;
+    let mut live = Live::boot_physical(&data, stage, &race, &stage_data, MarkerSettings::default(), false)?;
+    // Our own car on that stage: `rerbr-car-physics` and the tyre model, from the chosen car's spec core, so nothing
+    // of NGP's DLL runs and nothing of it is needed.
+    let chosen_car = physical::race_car(&race, None)?;
+    let car = physical::build(&race, &chosen_car, ENGINE)?;
+    let rest = physical::Rest::of(&chosen_car.spec, race.surface, race.ffb_sensitivity);
+    live.set_physical_car(car, &chosen_car.spec, physical::aids(&race), rest);
     let boot_ms = started.elapsed().as_millis();
     // The step the run drives at: the image's own unless the player asked for another. The engine reads this number
     // afresh for every contact input, so writing it re-paces the steps that follow, and the clock is told the same
@@ -272,8 +282,11 @@ fn drive(
             substeps += counted.wrapping_sub(last_step);
         }
         last_step = counted;
-        let pose = rbr_physics::step::read::car_pose(live.runner());
-        let speed = pose.speed();
+        let pose = live.physical_pose().ok_or("physics: the physical car is not in the run")?;
+        let speed = (pose.velocity[0] * pose.velocity[0]
+            + pose.velocity[1] * pose.velocity[1]
+            + pose.velocity[2] * pose.velocity[2])
+            .sqrt();
         if !diverged && (!speed.is_finite() || speed.abs() > 90.0) {
             diverged = true;
             say(&format!(

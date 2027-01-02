@@ -532,6 +532,11 @@ impl<'a> Live<'a> {
     }
 
     /// The damage the car carries out of the stage ([`rally::stage_out`]): the physical car's, else NGP's handler's.
+    /// The physical car's pose, for a viewer that draws it: `None` until [`Live::set_physical_car`] gives it one.
+    pub fn physical_pose(&self) -> Option<rerbr_car_contract::CarPose> {
+        self.physical.as_ref().map(Physical::pose)
+    }
+
     pub fn carried_damage(&self) -> rbr_gameplay::car_damage::CarriedDamage {
         match self.physical.as_ref().and_then(Physical::damage) {
             Some(damage) => damage.carried(),
